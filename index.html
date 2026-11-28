@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<title>Void</title>
+<title>Noctis</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
 canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;background:#000}
@@ -18,45 +18,66 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   const cv = document.getElementById('c');
   const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl) return;
+  const IA = gl.getExtension('ANGLE_instanced_arrays');
+  if (!IA) return;
 
-  // ---------- drawing: every dot is one soft point, added together so crowded dots glow ----------
-  const VS = 'attribute vec4 a;uniform vec2 r;varying float b;' +
-    'void main(){vec2 p=a.xy/r*2.0-1.0;gl_Position=vec4(p.x,-p.y,0.0,1.0);gl_PointSize=a.w;b=a.z;}';
-  const FS = 'precision mediump float;varying float b;' +
-    'void main(){float d=length(gl_PointCoord-0.5)*2.0;float c=1.0-smoothstep(0.30,0.48,d);' +
-    'float h=max(1.0-d,0.0);h*=h;float v=b*(c+h*b*0.55);gl_FragColor=vec4(v,v,v,1.0);}';
+  // ================= drawing: every dot is a soft capsule from where it is to where it was (motion blur) =================
+  const VS = 'attribute vec2 q;attribute vec4 s;attribute vec2 m;uniform vec2 R;varying vec2 vp;varying vec4 vs;varying vec2 vm;\n' +
+    'void main(){vec2 a=s.xy;vec2 d=s.zw-a;float L=length(d);vec2 u=L>0.01?d/L:vec2(1.0,0.0);vec2 n=vec2(-u.y,u.x);float e=m.y*2.6;\n' +
+    'vec2 p=(a+s.zw)*0.5+u*q.x*(L*0.5+e)+n*q.y*e;vp=p;vs=s;vm=m;vec2 c=p/R*2.0-1.0;gl_Position=vec4(c.x,-c.y,0.0,1.0);}';
+  const FS = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
+    'varying vec2 vp;varying vec4 vs;varying vec2 vm;\n' +
+    'void main(){vec2 a=vs.xy;vec2 ba=vs.zw-a;float l2=dot(ba,ba);float h=l2>0.0001?clamp(dot(vp-a,ba)/l2,0.0,1.0):0.0;\n' +
+    'float r=vm.y;float d=length(vp-a-ba*h)/r;float en=inversesqrt(1.0+sqrt(l2)/(2.0*r));\n' +
+    'float c=1.0-smoothstep(0.55,1.0,d);float g=max(1.0-d/2.6,0.0);g*=g;float b=vm.x;float v=b*en*(c+g*b*0.55);\n' +
+    'gl_FragColor=vec4(v,v,v,1.0);}';
   function shader(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
   const prog = gl.createProgram();
   gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
   gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
   gl.linkProgram(prog);
   gl.useProgram(prog);
-  const aLoc = gl.getAttribLocation(prog, 'a');
-  const rLoc = gl.getUniformLocation(prog, 'r');
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.enableVertexAttribArray(aLoc);
-  gl.vertexAttribPointer(aLoc, 4, gl.FLOAT, false, 0, 0);
+  const rLoc = gl.getUniformLocation(prog, 'R');
+  const qBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, qBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
+  const qL = gl.getAttribLocation(prog, 'q');
+  gl.enableVertexAttribArray(qL);
+  gl.vertexAttribPointer(qL, 2, gl.FLOAT, false, 0, 0);
+  const iBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, iBuf);
+  const sL = gl.getAttribLocation(prog, 's'), mL = gl.getAttribLocation(prog, 'm');
+  gl.enableVertexAttribArray(sL); gl.enableVertexAttribArray(mL);
+  gl.vertexAttribPointer(sL, 4, gl.FLOAT, false, 24, 0);
+  gl.vertexAttribPointer(mL, 2, gl.FLOAT, false, 24, 16);
+  IA.vertexAttribDivisorANGLE(sL, 1);
+  IA.vertexAttribDivisorANGLE(mL, 1);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE);
   gl.clearColor(0, 0, 0, 1);
 
-  // ---------- haptics (Android bridge; silent elsewhere) ----------
+  // ================= haptics (Android bridge; silent elsewhere) =================
   const NV = window.Native || null;
   let lastHap = 0;
-  function hap(kind, s) {
+  function hap(kind, s, force) {
     if (!NV) return;
     const n = performance.now();
-    if (kind === 0 && n - lastHap < 28) return;
+    if (!force && kind === 0 && n - lastHap < 28) return;
     lastHap = n;
     try { if (kind) NV.thud(s); else NV.tick(s); } catch (e) { }
   }
+  function hapLater(kind, s, ms) { setTimeout(function () { hap(kind, s, true); }, ms); }
 
-  // ---------- field state ----------
-  let W, H, DPR, S, cols, rows, N, cx, cy;
-  let hx, hy, px, py, vx, vy, ms, scar, G;
+  // ================= helpers =================
+  function ease(t) { return t <= 0 ? 0 : t >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function gauss() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random()); }
+
+  // ================= field =================
+  let W, H, DPR, S, cols, rows, N, cx, cy, ox0, oy0;
+  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, gm, G;
   let FC, GW, GH, fu, fv, fu2, fv2;
-  const LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'void.v1';
+  const LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'noctis.v1';
 
   function build() {
     DPR = Math.min(window.devicePixelRatio || 1, 3);
@@ -67,38 +88,43 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     S = Math.max(9, Math.min(W, H) / 34);
     cols = Math.ceil(W / S) + 5; rows = Math.ceil(H / S) + 5; N = cols * rows;
     cx = W / 2; cy = H / 2;
-    const ox = (W - (cols - 1) * S) / 2, oy = (H - (rows - 1) * S) / 2;
-    hx = new Float32Array(N); hy = new Float32Array(N);
-    px = new Float32Array(N); py = new Float32Array(N);
-    vx = new Float32Array(N); vy = new Float32Array(N);
-    ms = new Float32Array(N); scar = new Float32Array(N);
+    ox0 = (W - (cols - 1) * S) / 2; oy0 = (H - (rows - 1) * S) / 2;
+    const F = function () { return new Float32Array(N); };
+    hx = F(); hy = F(); px = F(); py = F(); vx = F(); vy = F(); ms = F(); dz = F();
+    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F();
+    gm = new Uint8Array(N);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const k = j * cols + i;
-      hx[k] = px[k] = ox + i * S; hy[k] = py[k] = oy + j * S;
+      hx[k] = px[k] = ox0 + i * S; hy[k] = py[k] = oy0 + j * S;
       ms[k] = 0.7 + Math.random() * 0.6;
+      dz[k] = Math.random();
+      fr[k] = Math.random();
+      dk[k] = 1; fa[k] = 1; gsc[k] = 1;
     }
-    G = new Float32Array(N * 4);
+    G = new Float32Array(N * 6);
+    gl.bindBuffer(gl.ARRAY_BUFFER, iBuf);
     gl.bufferData(gl.ARRAY_BUFFER, G.byteLength, gl.DYNAMIC_DRAW);
     FC = S * 1.8; GW = Math.ceil(W / FC) + 3; GH = Math.ceil(H / FC) + 3;
     fu = new Float32Array(GW * GH); fv = new Float32Array(GW * GH);
     fu2 = new Float32Array(GW * GH); fv2 = new Float32Array(GW * GH);
+    layout = 0; morph = null;
   }
 
-  // ---------- the fluid: a coarse velocity grid that carries the gaps ----------
+  // ================= fluid: a coarse velocity grid that carries the gaps =================
   function bil(a, gx, gy) {
     if (gx < 0) gx = 0; else if (gx > GW - 1.001) gx = GW - 1.001;
     if (gy < 0) gy = 0; else if (gy > GH - 1.001) gy = GH - 1.001;
     const i = gx | 0, j = gy | 0, fx = gx - i, fy = gy - j, k = j * GW + i;
     return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + GW] * (1 - fx) + a[k + GW + 1] * fx) * fy;
   }
-  function fluidStep(dt) {
+  function fluidStep(dt, extraDecay) {
     const s = dt / FC;
     for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
       const k = j * GW + i;
       fu2[k] = bil(fu, i - fu[k] * s, j - fv[k] * s);
       fv2[k] = bil(fv, i - fu[k] * s, j - fv[k] * s);
     }
-    const dc = Math.exp(-dt * 1.3) * 0.125;
+    const dc = Math.exp(-dt * (1.3 + extraDecay)) * 0.125;
     for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
       const k = j * GW + i;
       fu[k] = (fu2[k] * 4 + fu2[k - 1] + fu2[k + 1] + fu2[k - GW] + fu2[k + GW]) * dc;
@@ -124,18 +150,114 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     cells(x, y, rad, function (k, dx, dy, d) {
       if (d < 1) return;
       let f = 1 - d / rad; f = f * f * (3 - 2 * f);
-      const sp = Math.max(-480, Math.min(480, om * d));
-      const w = rate * f;
+      const sp = clamp(om * d, -480, 480), w = rate * f;
       fu[k] += (-dy / d * sp - fu[k]) * w; fv[k] += (dx / d * sp - fv[k]) * w;
     });
   }
 
-  // ---------- memory: where you touched stays faintly lit for hours ----------
+  // ================= shapes: square, hex, rings, sunflower; the field morphs between them =================
+  let layout = 0, morph = null, nextMorph = 120;
+  function layoutPoints(type) {
+    const ox = new Float32Array(N), oy = new Float32Array(N);
+    if (type === 0) {
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const k = j * cols + i; ox[k] = ox0 + i * S; oy[k] = oy0 + j * S; }
+      return [ox, oy];
+    }
+    const xs = [], ys = [], Rm = Math.hypot(W, H) / 2 + 4 * S;
+    if (type === 1) {
+      const a = S * 1.0746, rh = a * 0.866;
+      for (let row = -Math.ceil(Rm / rh); row * rh <= Rm; row++) {
+        const off = (row & 1) ? a / 2 : 0;
+        for (let x = -Rm + off; x <= Rm; x += a) { xs.push(cx + x); ys.push(cy + row * rh); }
+      }
+    } else if (type === 2) {
+      xs.push(cx); ys.push(cy);
+      for (let k = 1; k * S < Rm; k++) {
+        const r = k * S, m = Math.round(2 * Math.PI * r / S), o = k * 0.7;
+        for (let q = 0; q < m; q++) { const a = o + q / m * 6.2832; xs.push(cx + Math.cos(a) * r); ys.push(cy + Math.sin(a) * r); }
+      }
+    } else {
+      const c = S * 0.5642;
+      for (let n = 0; ; n++) { const r = c * Math.sqrt(n + 0.5); if (r > Rm) break; const a = n * 2.39996; xs.push(cx + Math.cos(a) * r); ys.push(cy + Math.sin(a) * r); }
+    }
+    const hw = W / 2 + 2.5 * S, hh = H / 2 + 2.5 * S, M = xs.length, key = new Float32Array(M), idx = [];
+    for (let k = 0; k < M; k++) { key[k] = Math.max(Math.abs(xs[k] - cx) / hw, Math.abs(ys[k] - cy) / hh); idx.push(k); }
+    idx.sort(function (a, b) { return key[a] - key[b]; });
+    for (let k = 0; k < N; k++) { const q = idx[Math.min(k, M - 1)]; ox[k] = xs[q]; oy[k] = ys[q]; }
+    return [ox, oy];
+  }
+  function assign(tx, ty) {   // give every target point to the nearest free dot, so the morph travels as little as possible
+    const bk = new Map(), K = function (i, j) { return (i + 2000) * 8192 + (j + 2000); };
+    for (let d = 0; d < N; d++) {
+      const k = K(Math.floor(hx[d] / S), Math.floor(hy[d] / S));
+      let b = bk.get(k); if (!b) { b = []; bk.set(k, b); } b.push(d);
+    }
+    const used = new Uint8Array(N), done = new Uint8Array(N), ox = new Float32Array(N), oy = new Float32Array(N);
+    for (let t = 0; t < N; t++) {
+      const gi = Math.floor(tx[t] / S), gj = Math.floor(ty[t] / S);
+      let best = -1, bd = 1e18;
+      for (let rad = 0; rad <= 4; rad++) {
+        for (let di = -rad; di <= rad; di++) for (let dj = -rad; dj <= rad; dj++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== rad) continue;
+          const b = bk.get(K(gi + di, gj + dj)); if (!b) continue;
+          for (let q = 0; q < b.length; q++) {
+            const d = b[q]; if (used[d]) continue;
+            const ex = hx[d] - tx[t], ey = hy[d] - ty[t], e = ex * ex + ey * ey;
+            if (e < bd) { bd = e; best = d; }
+          }
+        }
+        if (best >= 0 && rad >= 1) break;
+      }
+      if (best >= 0) { used[best] = 1; done[t] = 1; ox[best] = tx[t]; oy[best] = ty[t]; }
+    }
+    const lt = [], ld = [];
+    for (let t = 0; t < N; t++) if (!done[t]) lt.push(t);
+    for (let d = 0; d < N; d++) if (!used[d]) ld.push(d);
+    const ang = function (x, y) { return Math.atan2(y - cy, x - cx); };
+    lt.sort(function (a, b) { return ang(tx[a], ty[a]) - ang(tx[b], ty[b]); });
+    ld.sort(function (a, b) { return ang(hx[a], hy[a]) - ang(hx[b], hy[b]); });
+    for (let q = 0; q < lt.length && q < ld.length; q++) { ox[ld[q]] = tx[lt[q]]; oy[ld[q]] = ty[lt[q]]; }
+    return [ox, oy];
+  }
+  function startMorph() {
+    let nl = layout; while (nl === layout) nl = Math.floor(Math.random() * 4);
+    const t = layoutPoints(nl), a = assign(t[0], t[1]);
+    morph = { fx: Float32Array.from(hx), fy: Float32Array.from(hy), tx: a[0], ty: a[1], t: 0, dur: 14 };
+    layout = nl;
+  }
+
+  // ================= memory: scars, daily marks, focus timer =================
+  let marks = [], day = null, focus = null;
+  function dayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function rollDay() {
+    const k = dayKey();
+    if (!day || day.d !== k) {
+      if (day && day.n > 0.5) commitDay();
+      day = { d: k, sx: 0, sy: 0, n: 0 };
+    }
+  }
+  function commitDay() {
+    if (!day || day.n < 0.5) return;
+    const m = { d: day.d, x: day.sx / day.n, y: day.sy / day.n };
+    for (let q = 0; q < marks.length; q++) if (marks[q].d === m.d) { marks[q] = m; return; }
+    marks.push(m);
+    if (marks.length > 3650) marks.shift();
+  }
+  function remapMarks() {
+    mark.fill(0);
+    for (let q = 0; q < marks.length; q++) {
+      const tx = marks[q].x * W, ty = marks[q].y * H;
+      let best = 0, bd = 1e18;
+      for (let i = 0; i < N; i++) { const ex = hx[i] - tx, ey = hy[i] - ty, e = ex * ex + ey * ey; if (e < bd) { bd = e; best = i; } }
+      mark[best] = 1;
+    }
+  }
   function save() {
     try {
+      commitDay();
       let s = '';
       for (let i = 0; i < N; i++) s += String.fromCharCode(Math.round(Math.min(1, scar[i]) * 255));
-      localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), c: cols, r: rows, s: btoa(s) }));
+      localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), c: cols, r: rows, s: btoa(s), marks: marks, day: day, focus: focus }));
     } catch (e) { }
   }
   function load() {
@@ -146,13 +268,22 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         const b = atob(o.s), f = Math.exp(-Math.max(0, (Date.now() - o.t) / 1000) * LN2 / HALF_LIFE);
         for (let i = 0; i < N && i < b.length; i++) scar[i] = b.charCodeAt(i) / 255 * f;
       }
+      if (Array.isArray(o.marks)) marks = o.marks;
+      if (o.day && o.day.d) day = o.day;
+      if (o.focus && o.focus.t0 + o.focus.dur * 1000 > Date.now()) focus = o.focus;
       return o.t;
     } catch (e) { return 0; }
   }
+  function startFocus(sec) { focus = { t0: Date.now(), dur: sec }; hapLater(0, 0.4, 0); }
+  function endFocus(done) {
+    focus = null;
+    if (done) { hap(1, 0.5, true); hapLater(1, 0.5, 260); }
+    else hap(0, 0.4, true);
+  }
 
-  // ---------- coming back: the dots have drifted while you were away and gather again ----------
+  // ================= coming back: dots drift apart while you are away and gather again =================
   let gT = 99, GD = 3.8, gAmt = 0, greeted = true, fadeT = 0;
-  function awayAmount(sec) { return Math.max(0, Math.min(1, Math.log10(1 + sec / 20) / 2.6)); }
+  function awayAmount(sec) { return clamp(Math.log10(1 + sec / 20) / 2.6, 0, 1); }
   function scatter(amt) {
     fadeT = 0;
     if (amt < 0.04) return;
@@ -165,15 +296,23 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     gT = 0; gAmt = amt; greeted = false;
   }
 
-  // ---------- touch ----------
+  // ================= touch =================
   const P = new Map();
-  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0;
+  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0, d0 = 0, zoom = 1, zoomT = 1, zx = 0, zy = 0, zStep = 10;
+  let T3 = { on: false, t: 0, stage: 0 }, block2 = false, lastTap = null, calmT = 0, handWas = false;
   const rings = [];
+  function ring(x, y, a, sp, w, dec) { if (rings.length > 7) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec }); }
+
   cv.addEventListener('pointerdown', function (e) {
     try { cv.setPointerCapture(e.pointerId); } catch (err) { }
-    const n = performance.now();
-    P.set(e.pointerId, { x: e.clientX, y: e.clientY, vx: 0, vy: 0, lt: n, mt: n, still: 0, h: 0, acc: 0, held: false });
+    const n = performance.now(), w = Math.max(e.width || 0, e.height || 0), palm = w >= 55;
+    P.set(e.pointerId, {
+      x: e.clientX, y: e.clientY, vx: 0, vy: 0, lt: n, mt: n, t0: n, still: 0, h: 0, acc: 0, held: false, trav: 0,
+      palm: palm, w: w, pr: 0, mode: Math.random() < 0.5 ? 'gal' : 'beat', bt: 0, be: 9, beat: 0, done: false,
+      real: true, str: 1, rad: 0
+    });
     idle = 0;
+    if (palm) hap(0, 0.3);
   });
   cv.addEventListener('pointermove', function (e) {
     const p = P.get(e.pointerId); if (!p) return;
@@ -181,36 +320,248 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (dt > 0.001) { const a = Math.min(1, dt * 25); p.vx += (dx / dt - p.vx) * a; p.vy += (dy / dt - p.vy) * a; }
     p.x = e.clientX; p.y = e.clientY; p.lt = n;
     const m = Math.sqrt(dx * dx + dy * dy);
-    p.acc += m; if (m > 0.5) p.mt = n;
+    p.acc += m; p.trav += m; if (m > 0.5) p.mt = n;
+    const w = Math.max(e.width || 0, e.height || 0);
+    if (w > p.w) p.w = w;
+    if (w >= 55 && !p.palm) { p.palm = true; hap(0, 0.3); }
   });
   function up(e) {
     const p = P.get(e.pointerId); if (!p) return;
-    const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
-    if (e.type === 'pointerup' && performance.now() - p.mt < 70 && sp > 1300) {
-      if (rings.length > 3) rings.shift();
-      rings.push({ x: p.x, y: p.y, t: 0, a: Math.min(1.2, sp / 4500) });
-      splat(p.x, p.y, p.vx * 0.5, p.vy * 0.5, S * 5, 0.8);
-      hap(1, Math.max(0.35, Math.min(1, sp / 5000)));
-    }
+    const n = performance.now(), sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
     P.delete(e.pointerId);
+    if (GX.on && GX.p === p) galEnd();
+    if (e.type !== 'pointerup' || p.palm) return;
+    if (n - p.mt < 70 && sp > 1300 && !p.done) {
+      ring(p.x, p.y, Math.min(1.2, sp / 4500), 720, S * 2.2, 1.6);
+      splat(p.x, p.y, p.vx * 0.5, p.vy * 0.5, S * 5, 0.8);
+      hap(1, clamp(sp / 5000, 0.35, 1));
+    } else if (n - p.t0 < 230 && p.trav < 14 && P.size === 0) {
+      if (lastTap && n - lastTap.t < 340 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 50) {
+        ring(p.x, p.y, 0.5, 520, S * 1.6, 1.4);
+        hap(0, 0.5, true);
+        lastTap = null;
+      } else lastTap = { x: p.x, y: p.y, t: n };
+    }
   }
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
   cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
-  // ---------- tilt: the field leans like sand, then settles into how you hold it ----------
-  const gR = [0, 0], gS = [0, 0], gB = [0, 0];
-  let nativeG = false, gInit = false;
-  window.__g = function (x, y) { nativeG = true; gR[0] = -x / 9.81; gR[1] = y / 9.81; };
+  // ================= motion: accelerometer (tilt, slosh, shake, face down) and gyroscope (twist) =================
+  const AC = [0, 0, 9.81], LA = [0, 0, 0], GYR = [0, 0, 0];
+  let nativeM = false;
+  window.__m = function (ax, ay, az, lx, ly, lz, gx, gy, gz) {
+    nativeM = true;
+    AC[0] = ax; AC[1] = ay; AC[2] = az; LA[0] = lx; LA[1] = ly; LA[2] = lz; GYR[0] = gx; GYR[1] = gy; GYR[2] = gz;
+  };
   window.addEventListener('devicemotion', function (e) {
-    if (nativeG) return;
-    const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
-    gR[0] = -a.x / 9.81; gR[1] = a.y / 9.81;
+    if (nativeM) return;
+    const a = e.accelerationIncludingGravity, l = e.acceleration, r = e.rotationRate;
+    if (a && a.x != null) { AC[0] = a.x; AC[1] = a.y; AC[2] = a.z; }
+    if (l && l.x != null) { LA[0] = l.x; LA[1] = l.y; LA[2] = l.z; }
+    if (r && r.alpha != null) { const k = Math.PI / 180; GYR[0] = r.beta * k; GYR[1] = r.gamma * k; GYR[2] = r.alpha * k; }
   });
+  const gE = [0, 0, 9.81], gS = [0, 0], gB = [0, 0], sl = [0, 0];
+  let gInit = false, twist = 0, jit = 0, inHand = false, fdT = 0, faceDown = false, shN = 0, shT = 0, shCool = 0, lastLm = 0;
+  function sensors(dt) {
+    const a = Math.min(1, dt * 8);
+    for (let k = 0; k < 3; k++) gE[k] += (AC[k] - gE[k]) * a;
+    const gx = -gE[0] / 9.81, gy = gE[1] / 9.81;
+    if (!gInit && (AC[0] || AC[1])) { gInit = true; gS[0] = gB[0] = gx; gS[1] = gB[1] = gy; }
+    const sa = Math.min(1, dt * 12), sb = Math.min(1, dt * 0.25);
+    gS[0] += (gx - gS[0]) * sa; gS[1] += (gy - gS[1]) * sa;
+    gB[0] += (gS[0] - gB[0]) * sb; gB[1] += (gS[1] - gB[1]) * sb;
+    const b = Math.min(1, dt * 20);
+    sl[0] += (clamp(-LA[0] * 110, -1500, 1500) - sl[0]) * b;
+    sl[1] += (clamp(LA[1] * 110, -1500, 1500) - sl[1]) * b;
+    twist += ((Math.abs(GYR[2]) > 0.12 ? GYR[2] : 0) - twist) * Math.min(1, dt * 15);
+    const lm = Math.sqrt(LA[0] * LA[0] + LA[1] * LA[1] + LA[2] * LA[2]);
+    jit += (Math.min(lm, 2) - jit) * Math.min(1, dt * 1.5);
+    inHand = jit > 0.06;
+    shCool -= dt; shT += dt;
+    if (shT > 0.7) shN = 0;
+    if (lm > 14 && lastLm <= 14) { shN++; shT = 0; if (shN >= 2 && shCool <= 0) { shake(Math.min(1, lm / 30)); shCool = 1; shN = 0; } }
+    lastLm = lm;
+    if (gE[2] < -7) fdT += dt; else fdT = 0;
+    const fd = fdT > 0.8;
+    if (fd !== faceDown) { faceDown = fd; if (!fd) { scatter(0.35); } }
+  }
+  function shake(E) {
+    for (let i = 0; i < N; i++) {
+      if (gm[i]) continue;
+      const k = E * 900 * (0.6 + dz[i]);
+      vx[i] += (Math.random() - 0.5) * k; vy[i] += (Math.random() - 0.5) * k;
+    }
+    for (let q = 0; q < 6; q++) {
+      const a = Math.random() * 6.2832;
+      splat(Math.random() * W, Math.random() * H, Math.cos(a) * 320 * E, Math.sin(a) * 320 * E, S * 6, 0.8);
+    }
+    gT = Math.min(gT, 1.2); gAmt = 0; greeted = true;
+    hap(1, 0.4 + 0.4 * E);
+  }
 
-  // ---------- patterns the field drifts into when left alone ----------
+  // ================= long hold: a 3D galaxy around the finger that spins faster every second, then Singularity -> Nova =================
+  const GX = { on: false };
+  const TC = 13;
+  let flashT = 99;
+  function galStart(p) {
+    const Rg = Math.min(W, H) * 0.45, c = [];
+    for (let i = 0; i < N; i++) {
+      if (fa[i] < 0.5) continue;
+      const dx = px[i] - p.x, dy = py[i] - p.y, d = Math.sqrt(dx * dx + dy * dy);
+      const pr = d < Rg ? 0.85 * Math.pow(1 - d / Rg, 0.5) + 0.05 : 0.03;
+      if (Math.random() < pr) c.push(i);
+    }
+    for (let k = c.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); const t = c[k]; c[k] = c[j]; c[j] = t; }
+    if (c.length > 900) c.length = 900;
+    const dist = function (i) { return Math.hypot(px[i] - p.x, py[i] - p.y); };
+    c.sort(function (a, b) { return dist(a) - dist(b); });
+    const m = c.length, rr = [];
+    for (let k = 0; k < m; k++) rr.push(Rg * Math.min(1, -Math.log(1 - Math.random() * 0.97) * 0.3));
+    rr.sort(function (a, b) { return a - b; });
+    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m);
+    for (let k = 0; k < m; k++) {
+      const i = c[k], r = rr[k];
+      gm[i] = 1;
+      GX.a[k] = Math.atan2(py[i] - p.y, px[i] - p.x);
+      GX.h[k] = gauss() * (r < Rg * 0.12 ? r * 0.6 : r * 0.05 + 2);
+    }
+    Object.assign(GX, { on: true, t: 0, p: p, cx: p.x, cy: p.y, sec: 0, rot: 0, ct: 0, psi: -0.32, inc: 0, Rg: Rg, nova: false });
+    hap(0, 0.35, true);
+  }
+  function galEnd() {
+    if (!GX.on) return;
+    for (let k = 0; k < GX.idx.length; k++) { gm[GX.idx[k]] = 0; gsc[GX.idx[k]] = 1; }
+    GX.on = false;
+  }
+  function nova() {
+    for (let k = 0; k < GX.idx.length; k++) {
+      const i = GX.idx[k], th = Math.random() * 6.2832, u = Math.random() * 2 - 1;
+      const s = (500 + 2300 * Math.random() * Math.random()) * Math.sqrt(1 - u * u);
+      px[i] = GX.cx + (Math.random() - 0.5) * 3; py[i] = GX.cy + (Math.random() - 0.5) * 3;
+      vx[i] = Math.cos(th) * s; vy[i] = Math.sin(th) * s;
+    }
+    ring(GX.cx, GX.cy, 1.4, 950, S * 3, 1.1);
+    flashT = 0;
+    hap(1, 1, true); hapLater(1, 0.7, 110); hapLater(0, 0.4, 260);
+    GX.p.done = true;
+    galEnd();
+    gT = 0.6; gAmt = 0; greeted = true;
+  }
+  function galStep(dt) {
+    GX.t += dt;
+    const t = GX.t, tc = t - TC, p = GX.p;
+    const fk = Math.min(1, dt * 6);
+    GX.cx += (p.x - GX.cx) * fk; GX.cy += (p.y - GX.cy) * fk;
+    let Om = 0.55 * Math.pow(1.2, Math.min(t, TC)), shrink = 1, flat = 0, boost = 0;
+    if (tc > 0) {
+      if (tc < 1.6) { const k = ease(tc / 1.6); shrink = Math.pow(1 - k, 1.5); Om *= 1 + 4 * k; flat = k; boost = k * 0.9; }
+      else { shrink = 0; flat = 1; boost = 1.2; }
+    }
+    const tiltX = clamp(gS[0] - gB[0], -1, 1), tiltY = clamp(gS[1] - gB[1], -1, 1);
+    GX.inc += (ease((t - 0.3) / 3) * 1.25 + tiltY * 0.45 - GX.inc) * Math.min(1, dt * 4);
+    GX.psi += (-0.32 + tiltX * 0.6 - GX.psi) * Math.min(1, dt * 4);
+    const inc = GX.inc + (1.5708 - GX.inc) * flat;
+    const ci = Math.cos(inc), si = Math.sin(inc), cp = Math.cos(GX.psi), sp = Math.sin(GX.psi);
+    const grab = Math.min(1, dt * (2 + 28 * ease(t / 2.5))), c0 = GX.Rg * 0.18, Fp = 700;
+    for (let k = 0; k < GX.idx.length; k++) {
+      const i = GX.idx[k], r0 = GX.r[k];
+      GX.a[k] += Om * (0.55 + 1.6 * c0 / (r0 + c0)) * dt;
+      const r = r0 * shrink + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
+      const X = r * Math.cos(a), Z = r * Math.sin(a), Y = GX.h[k] * shrink;
+      const sy = Z * ci - Y * si, dep = Z * si + Y * ci, sc = Fp / (Fp + dep);
+      const ox = X * sc, oy = sy * sc;
+      const tx = GX.cx + ox * cp - oy * sp, ty = GX.cy + ox * sp + oy * cp;
+      const nx = px[i] + (tx - px[i]) * grab, ny = py[i] + (ty - py[i]) * grab;
+      vx[i] = (nx - px[i]) / dt; vy[i] = (ny - py[i]) / dt;
+      px[i] = nx; py[i] = ny;
+      gsc[i] = sc * sc * (dep > 0 ? 0.8 : 1) * (1 + boost);
+    }
+    // haptics: a knock every second that grows, plus a wheel-like tick that speeds up with the spin
+    if (tc < 0) {
+      const sec = Math.floor(t);
+      if (sec > GX.sec) { GX.sec = sec; hap(0, Math.min(0.85, 0.22 + sec * 0.05), true); }
+      GX.rot += Om * dt;
+      if (GX.rot > 0.8) { GX.rot = 0; hap(0, 0.15 + Math.min(0.35, Om * 0.05)); }
+    } else if (tc < 1.6) {
+      GX.ct += dt;
+      const gap = 0.09 - 0.06 * ease(tc / 1.6);
+      if (GX.ct > gap) { GX.ct = 0; hap(0, 0.4 + 0.5 * ease(tc / 1.6), true); }
+    }
+    if (tc >= 2.1) nova();
+  }
+
+  // ================= idle life: fireflies, drifters, raindrops, ghost finger, patterns, sleep =================
+  const flies = [], drifters = [];
+  let flyT = 1, driftT = 8, nextRain = 0, nextGhost = 0, ghost = null, sleep = 0, deep = 0;
+  const ghostP = { x: 0, y: 0, h: 0, str: 0.6, rad: 0, real: false, beat: 0 };
+  function bez(a, b, c, d, t) { const u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; }
+  function edgePoint() {
+    const s = Math.floor(Math.random() * 4), r = Math.random();
+    return s === 0 ? [r * W, -S] : s === 1 ? [W + S, r * H] : s === 2 ? [r * W, H + S] : [-S, r * H];
+  }
+  function idleLife(dt, n) {
+    // fireflies (always, when nobody touches)
+    flyT -= dt;
+    if (n === 0 && flyT <= 0 && flies.length < 8 && deep < 0.5) {
+      const i = Math.floor(Math.random() * N);
+      if (!gm[i] && fa[i] > 0.5) flies.push({ i: i, t: 0 });
+      flyT = (0.6 + Math.random() * 1.8) * (1 + sleep);
+    }
+    for (let q = flies.length - 1; q >= 0; q--) {
+      const f = flies[q]; f.t += dt;
+      const e = f.t < 1.2 ? ease(f.t / 1.2) : 1 - ease((f.t - 1.2) / 2.8);
+      fly[f.i] = e * 0.6;
+      if (f.t > 4) { fly[f.i] = 0; flies.splice(q, 1); }
+    }
+    // drifters
+    driftT -= dt;
+    if (idle > 10 && driftT <= 0 && drifters.length < 2 && deep < 0.5) {
+      const i = Math.floor(Math.random() * N);
+      if (!gm[i]) drifters.push({
+        i: i, t: 0, dur: 14 + Math.random() * 10, A: S * (2.5 + Math.random() * 3),
+        f1: 0.15 + Math.random() * 0.25, f2: 0.15 + Math.random() * 0.25, p1: Math.random() * 6.28, p2: Math.random() * 6.28,
+        vp: { x: 0, y: 0, h: 0, str: 0.35, rad: S * 1.8, real: false, beat: 0 }
+      });
+      driftT = 6 + Math.random() * 8;
+    }
+    for (let q = drifters.length - 1; q >= 0; q--) {
+      const d = drifters[q];
+      d.t += dt;
+      const e = Math.min(ease(d.t / 3), 1 - ease((d.t - d.dur + 3) / 3)) * (idle > 0 ? 1 : 0);
+      if (idle === 0) d.t = Math.max(d.t, d.dur - 1);
+      offX[d.i] = e * d.A * (Math.sin(d.f1 * d.t + d.p1) - Math.sin(d.p1) + 0.5 * Math.sin(d.f2 * 1.7 * d.t + d.p2) - 0.5 * Math.sin(d.p2));
+      offY[d.i] = e * d.A * (Math.sin(d.f2 * d.t + d.p2) - Math.sin(d.p2) + 0.5 * Math.cos(d.f1 * 1.3 * d.t + d.p1) - 0.5 * Math.cos(d.p1));
+      fly[d.i] = Math.max(fly[d.i], e * 0.3);
+      d.vp.x = px[d.i]; d.vp.y = py[d.i]; d.vp.str = 0.35 * e;
+      if (d.t > d.dur) { offX[d.i] = offY[d.i] = 0; fly[d.i] = 0; drifters.splice(q, 1); }
+    }
+    // raindrops
+    if (idle > 20 && T > nextRain && deep < 0.5) {
+      ring(Math.random() * W, Math.random() * H, 0.22, 240, S * 1.2, 1.2);
+      if (inHand) hap(0, 0.12);
+      nextRain = T + (3 + Math.random() * 6) * (1 + sleep);
+    }
+    // ghost finger
+    if (!ghost && idle > 40 && T > nextGhost && deep < 0.5) {
+      const a = edgePoint(), d = edgePoint();
+      ghost = { t: 0, dur: 7 + Math.random() * 4, a: a, b: [Math.random() * W, Math.random() * H], c: [Math.random() * W, Math.random() * H], d: d };
+    }
+    if (ghost) {
+      ghost.t += dt;
+      const k = ease(ghost.t / ghost.dur), ox = ghostP.x, oy = ghostP.y;
+      ghostP.x = bez(ghost.a[0], ghost.b[0], ghost.c[0], ghost.d[0], k);
+      ghostP.y = bez(ghost.a[1], ghost.b[1], ghost.c[1], ghost.d[1], k);
+      if (ghost.t > dt) splat(ghostP.x, ghostP.y, (ghostP.x - ox) / dt * 0.6, (ghostP.y - oy) / dt * 0.6, S * 3, Math.min(1, dt * 20));
+      if (ghost.t >= ghost.dur || idle === 0) { ghost = null; nextGhost = T + 50 + Math.random() * 40; }
+    }
+    // shapes
+    if (!morph && idle > 60 && T > nextMorph) { startMorph(); nextMorph = T + 90 + Math.random() * 70; }
+  }
+
+  // ================= patterns the field drifts into when left alone =================
   const o1 = [0, 0], o2 = [0, 0];
-  let T = 0, pa = 0, PT = 0;
+  let T = 0, pa = 0, PT = 0, bph = 0;
   function patt(id, x, y, o) {
     const dx = x - cx, dy = y - cy, r = Math.sqrt(dx * dx + dy * dy) + 1e-3;
     if (id === 0) {
@@ -226,28 +577,53 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       o[0] = dx / r * s; o[1] = dy / r * s;
     }
   }
-  function ease(t) { return t <= 0 ? 0 : t >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t); }
 
-  // ---------- simulation step ----------
-  let bs = 1, bb = 1, scarClock = 0;
-  const ps = [];
+  // ================= simulation step =================
+  let bs = 1, bb = 1, scarClock = 0, galDim = 1;
+  const rp = [], vps = [], palms = [];
+  const hand = { x: 0, y: 0, pr: 0 };
   function update(dt) {
     T += dt;
-    ps.length = 0; P.forEach(function (p) { ps.push(p); });
-    const n = ps.length;
-    idle = n ? 0 : idle + dt;
+    sensors(dt);
 
-    // breathing: 4 s in, 6 s out
-    const ph = T % 10, b = ph < 4 ? ease(ph / 4) : 1 - ease((ph - 4) / 6);
+    // who is touching
+    rp.length = 0; palms.length = 0;
+    let tot = 0;
+    P.forEach(function (p) { tot++; if (p.palm) { p.pr = p.w * 0.5 + S * 3; palms.push(p); } else rp.push(p); });
+    if (tot >= 4) {
+      let sx = 0, sy = 0, mr = 0;
+      P.forEach(function (p) { sx += p.x; sy += p.y; });
+      sx /= tot; sy /= tot;
+      P.forEach(function (p) { mr = Math.max(mr, Math.hypot(p.x - sx, p.y - sy)); });
+      hand.x = sx; hand.y = sy; hand.pr = mr + S * 4;
+      rp.length = 0; palms.length = 0; palms.push(hand);
+      if (!handWas) hap(0, 0.3);
+    }
+    handWas = tot >= 4;
+    const n = rp.length;
+    idle = tot ? 0 : idle + dt;
+    if (tot === 0) block2 = false;
+    if (n > 0) rollDay();
+
+    // sleep: after 3 minutes untouched the field dims and slows; face down puts it fully to sleep
+    sleep += ((idle > 180 ? 1 : 0) - sleep) * Math.min(1, dt * (idle > 180 ? 0.05 : 0.8));
+    deep += ((faceDown ? 1 : 0) - deep) * Math.min(1, dt * (faceDown ? 0.7 : 1.5));
+
+    // breathing: 4 s in, 6 s out (slower when asleep)
+    bph += dt / (10 + 6 * sleep);
+    const ph = (bph % 1) * 10, b = ph < 4 ? ease(ph / 4) : 1 - ease((ph - 4) / 6);
     bs = 1 + 0.014 * (b - 0.5); bb = 0.84 + 0.16 * b;
 
-    // gathering after a scatter
     let gk = 1;
     if (gT < GD) {
       gT += dt; gk = 0.05 + 0.95 * ease(gT / GD);
       if (!greeted && gT > GD - 0.3) { greeted = true; if (gAmt > 0.3) hap(0, 0.3); }
     }
-    fadeT += dt;
+    fadeT += dt; flashT += dt;
+
+    // calm (three-finger tap)
+    let calm = 0;
+    if (calmT > 0) { calmT -= dt; calm = 7; pa *= Math.exp(-dt * 6); rings.length = 0; ghost = null; }
 
     // stillness patterns
     const pt = idle > 16 ? 1 : 0;
@@ -256,32 +632,54 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const cur = Math.floor(PT / 48) % 3, loc = PT % 48, mix = loc > 40 ? ease((loc - 40) / 8) : 0, nxt = (cur + 1) % 3;
     const pA = 0.55 * S * pa;
 
-    // tilt
-    if (!gInit && (gR[0] || gR[1])) { gInit = true; gS[0] = gB[0] = gR[0]; gS[1] = gB[1] = gR[1]; }
-    const sa = Math.min(1, dt * 12), sb = Math.min(1, dt * 0.25);
-    for (let k = 0; k < 2; k++) { gS[k] += (gR[k] - gS[k]) * sa; gB[k] += (gS[k] - gB[k]) * sb; }
-    const GS = 1400, gex = Math.max(-1, Math.min(1, gS[0] - gB[0])) * GS, gey = Math.max(-1, Math.min(1, gS[1] - gB[1])) * GS;
+    // shape morph
+    if (morph) {
+      morph.t += dt;
+      const k = ease(morph.t / morph.dur);
+      for (let i = 0; i < N; i++) { hx[i] = morph.fx[i] + (morph.tx[i] - morph.fx[i]) * k; hy[i] = morph.fy[i] + (morph.ty[i] - morph.fy[i]) * k; }
+      if (morph.t >= morph.dur) { morph = null; remapMarks(); }
+    }
+
+    // motion
+    const GSc = 1400;
+    const gex = clamp(gS[0] - gB[0], -1, 1) * GSc + sl[0], gey = clamp(gS[1] - gB[1], -1, 1) * GSc + sl[1];
+    const parX = clamp(gS[0] - gB[0], -1, 1) * S * 2.5, parY = clamp(gS[1] - gB[1], -1, 1) * S * 2.5;
+    const tw = twist * 2.2;
 
     // fingers
     const now = performance.now();
     for (let q = 0; q < n; q++) {
-      const p = ps[q];
+      const p = rp[q];
+      p.rad = S * 4.6; p.str = 1;
       if (now - p.mt > 40) { const d = Math.exp(-dt * 14); p.vx *= d; p.vy *= d; }
       const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
       if (sp < 45) p.still += dt; else p.still = Math.max(0, p.still - dt * 4);
-      const ht = (n === 1 && p.still > 0.45) ? 1 : 0;
+      const ht = (n === 1 && p.still > 0.45 && !GX.on && !p.done) ? 1 : 0;
       p.h += (ht - p.h) * Math.min(1, dt * (ht ? 1.1 : 3.5));
       if (n === 1 && p.h > 0.93 && !p.held) { p.held = true; hap(0, 0.45); }
       if (p.h < 0.5) p.held = false;
+      // hold modes, chosen at random per touch: heartbeat or galaxy
+      p.beat = 0;
+      if (p.mode === 'beat' && p.h > 0.93) {
+        const bpm = 64 - Math.min(12, (p.still - 1.5) * 0.8), per = 60 / bpm;
+        p.bt += dt;
+        if (p.bt >= per) { p.bt -= per; p.be = 0; hap(0, 0.6, true); hapLater(0, 0.35, 150); }
+        p.be += dt;
+        p.beat = Math.exp(-p.be * 9) + (p.be > 0.15 ? 0.6 * Math.exp(-(p.be - 0.15) * 9) : 0);
+      }
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 5) galStart(p);
       if (sp > 30) splat(p.x, p.y, p.vx * 0.7, p.vy * 0.7, S * 3.2, Math.min(1, dt * 30));
       const step = S * 1.5;
-      if (p.acc >= step) { p.acc %= step; if (sp > 60) hap(0, 0.12 + Math.min(0.45, sp / 2600)); }
+      if (p.acc >= step) { p.acc %= step; if (sp > 60 && !GX.on) hap(0, 0.12 + Math.min(0.45, sp / 2600)); }
+      if (day) { day.sx += p.x / W * dt; day.sy += p.y / H * dt; day.n += dt; }
     }
-    if (n >= 2) {
-      const a = ps[0], c = ps[1];
-      const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2, dd = Math.sqrt((c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y));
-      const an = Math.atan2(c.y - a.y, c.x - a.x);
-      if (twoT === 0) { pairA = an; omM = 0; }
+    if (GX.on && n !== 1) galEnd();
+
+    // two fingers: whirlpool + pinch
+    if (n === 2 && !block2) {
+      const a = rp[0], c = rp[1];
+      const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2, dd = Math.hypot(c.x - a.x, c.y - a.y), an = Math.atan2(c.y - a.y, c.x - a.x);
+      if (twoT === 0) { pairA = an; omM = 0; d0 = Math.max(dd, 1); }
       let da = an - pairA; if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
       pairA = an; twoT += dt;
       omM += (da / dt - omM) * Math.min(1, dt * 10);
@@ -290,18 +688,65 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       swirl(mx, my, dd * 0.5 + S * 4, om, Math.min(1, dt * 6));
       rotAcc += Math.abs(om) * dt;
       if (rotAcc > 0.5) { rotAcc = 0; hap(0, 0.16); }
-    } else twoT = 0;
+      zoomT = clamp(dd / d0, 0.55, 2); zx = mx; zy = my;
+    } else { twoT = 0; zoomT = 1; }
+    zoom += (zoomT - zoom) * Math.min(1, dt * (zoomT !== 1 ? 8 : 2.5));
+    const zs = Math.round(zoom * 10);
+    if (zs !== zStep) { zStep = zs; if (n === 2) hap(0, 0.15); }
 
-    for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 2.8) rings.splice(q, 1); }
+    // three fingers: tap = calm, hold 2 s = 5 min focus, hold 4 s = 10 min (again to cancel)
+    if (n === 3) {
+      if (!T3.on) { T3.on = true; T3.t = 0; T3.stage = 0; }
+      T3.t += dt; block2 = true;
+      if (T3.t > 2 && T3.stage < 1) { T3.stage = 1; hap(0, 0.5, true); }
+      if (T3.t > 4 && T3.stage < 2 && !focus) { T3.stage = 2; hap(0, 0.5, true); hapLater(0, 0.5, 140); }
+    } else if (T3.on) {
+      T3.on = false;
+      if (T3.t < 0.8) { calmT = 1; hap(0, 0.3, true); }
+      else if (T3.stage >= 1) { if (focus) endFocus(false); else startFocus(T3.stage >= 2 ? 600 : 300); }
+    }
+    let prog = 0;
+    if (focus) { prog = (Date.now() - focus.t0) / 1000 / focus.dur; if (prog >= 1) { endFocus(true); prog = 0; } }
 
-    fluidStep(dt);
+    // galaxy
+    if (GX.on) galStep(dt);
+    let gd = 1;
+    if (GX.on) { const tc = GX.t - TC; gd = tc > 1.6 ? 0.22 : 1 - 0.35 * ease(GX.t / 2); }
+    galDim += (gd - galDim) * Math.min(1, dt * 5);
+
+    idleLife(dt, n);
+
+    // everything that pushes dots
+    vps.length = 0;
+    for (let q = 0; q < n; q++) vps.push(rp[q]);
+    if (ghost) { ghostP.rad = S * 4.6; vps.push(ghostP); }
+    for (let q = 0; q < drifters.length; q++) vps.push(drifters[q].vp);
+    const nv = vps.length;
+
+    for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 3) rings.splice(q, 1); }
+    fluidStep(dt, calm);
 
     // dots
-    const K0 = 62 * gk, D = 7.5, R = S * 4.6, R2 = R * R, PF = 9500, LR = S * 11, LR2 = LR * LR;
-    const rw = S * 2.2, nr = rings.length;
+    const K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
+    const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), zm = zoom;
+    const dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
     for (let i = 0; i < N; i++) {
-      const bx = cx + (hx[i] - cx) * bs, by = cy + (hy[i] - cy) * bs;
-      let tx = bx, ty = by;
+      lit[i] *= litD;
+      // palm darkness
+      let tk = 1;
+      for (let q = 0; q < np; q++) {
+        const pl = palms[q], ex = px[i] - pl.x, ey = py[i] - pl.y, d = Math.sqrt(ex * ex + ey * ey);
+        const e = clamp((d - pl.pr * 0.55) / (pl.pr * 0.45), 0, 1);
+        if (e < tk) tk = e;
+      }
+      dk[i] += (tk - dk[i]) * (tk < dk[i] ? dkDown : dkUp);
+      fa[i] += ((focus ? (fr[i] > prog ? 1 : 0) : 1) - fa[i]) * faR;
+      if (gm[i]) continue;
+
+      const hX = zx + (hx[i] - zx) * zm, hY = zy + (hy[i] - zy) * zm;
+      const bx = cx + (hX - cx) * bs, by = cy + (hY - cy) * bs;
+      const z = dz[i];
+      let tx = bx + offX[i] + parX * (z - 0.5), ty = by + offY[i] + parY * (z - 0.5);
       if (pA > 0.01) {
         patt(cur, bx, by, o1);
         if (mix > 0) { patt(nxt, bx, by, o2); o1[0] += (o2[0] - o1[0]) * mix; o1[1] += (o2[1] - o1[1]) * mix; }
@@ -309,33 +754,37 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       }
       const x = px[i], y = py[i];
       let ax = 0, ay = 0;
-      for (let q = 0; q < n; q++) {
-        const p = ps[q];
+      for (let q = 0; q < nv; q++) {
+        const p = vps[q];
         if (p.h > 0.01) {
           const dx = tx - p.x, dy = ty - p.y, d2 = dx * dx + dy * dy;
           if (d2 < LR2) {
             let f = 1 - Math.sqrt(d2) / LR; f = f * f * (3 - 2 * f);
-            const s = 1 - 0.62 * p.h * f;
+            const s = 1 - 0.62 * p.h * f * (1 - 0.2 * p.beat);
             tx = p.x + dx * s; ty = p.y + dy * s;
           }
         }
-        const dx = x - p.x, dy = y - p.y, d2 = dx * dx + dy * dy;
-        if (d2 < R2) {
-          const d = Math.sqrt(d2) + 0.01, f = 1 - d / R, rep = 1 - p.h;
+        const R = p.rad, dx = x - p.x, dy = y - p.y, d2 = dx * dx + dy * dy;
+        if (d2 < R * R) {
+          const d = Math.sqrt(d2) + 0.01, f = 1 - d / R, rep = (1 - p.h) * p.str * (1 - 0.45 * z);
           if (rep > 0.01) { const a = f * f * PF * rep / d; ax += dx * a; ay += dy * a; }
-          const sc = scar[i] + dt * 0.35 * f; scar[i] = sc > 1 ? 1 : sc;
+          if (p.real) {
+            const sc = scar[i] + dt * 0.35 * f; scar[i] = sc > 1 ? 1 : sc;
+            const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy), slow = clamp(1 - sp / 700, 0, 1) * (1 - p.h);
+            const l = slow * f * 1.4; if (l > lit[i]) lit[i] = l > 1 ? 1 : l;
+          }
         }
       }
       for (let q = 0; q < nr; q++) {
         const r = rings[q], dx = x - r.x, dy = y - r.y, d = Math.sqrt(dx * dx + dy * dy) + 0.01;
-        const w = (d - r.t * 720) / rw;
-        if (w > -3 && w < 3) { const a = Math.exp(-w * w) * r.a * 4200 * Math.exp(-r.t * 1.6) / d; ax += dx * a; ay += dy * a; }
+        const w = (d - r.t * r.sp) / r.w;
+        if (w > -3 && w < 3) { const a = Math.exp(-w * w) * r.a * 4200 * Math.exp(-r.t * r.dec) / d; ax += dx * a; ay += dy * a; }
       }
       const gx = x / FC + 1, gy = y / FC + 1, u = bil(fu, gx, gy), v = bil(fv, gx, gy);
       const fs = Math.abs(u) + Math.abs(v), k = K0 / (1 + fs * 0.03), c = Math.min(1, fs / 50) * 9;
-      const m = ms[i];
-      ax += (tx - x) * k + (u - vx[i]) * c - vx[i] * D + gex * m;
-      ay += (ty - y) * k + (v - vy[i]) * c - vy[i] * D + gey * m;
+      const m = ms[i] * (0.6 + 0.8 * z);
+      ax += (tx - x) * k + (u - vx[i]) * c - vx[i] * D + gex * m - tw * (y - cy);
+      ay += (ty - y) * k + (v - vy[i]) * c - vy[i] * D + gey * m + tw * (x - cx);
       vx[i] += ax * dt; vy[i] += ay * dt;
       px[i] = x + vx[i] * dt; py[i] = y + vy[i] * dt;
     }
@@ -348,22 +797,34 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     }
   }
 
+  // ================= render =================
+  const SHUTTER = 0.016;
   function render() {
-    const fade = ease(fadeT / 2.2), base = 0.27 * bb;
-    for (let i = 0, o = 0; i < N; i++, o += 4) {
-      const x = px[i], y = py[i];
-      const dx = x - (cx + (hx[i] - cx) * bs), dy = y - (cy + (hy[i] - cy) * bs);
-      const disp = Math.sqrt(dx * dx + dy * dy) / S, sp = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
-      G[o] = x; G[o + 1] = y;
-      G[o + 2] = (base + scar[i] * 0.16 + Math.min(0.7, disp * 0.32 + sp / 1100)) * fade;
-      G[o + 3] = (5 + Math.min(3, disp * 0.7 + sp / 900)) * DPR;
+    const fl = flashT < 0.06 ? flashT / 0.06 : Math.exp(-(flashT - 0.06) * 2.2);
+    const glob = ease(fadeT / 2.2) * (1 - 0.62 * sleep) * (1 - deep) * (1 + 0.9 * fl);
+    const base = 0.27 * bb;
+    for (let i = 0, o = 0; i < N; i++, o += 6) {
+      const x = px[i], y = py[i], z = dz[i], ux = vx[i], uy = vy[i];
+      const hX = zx + (hx[i] - zx) * zoom, hY = zy + (hy[i] - zy) * zoom;
+      const dx = x - (cx + (hX - cx) * bs) - offX[i], dy = y - (cy + (hY - cy) * bs) - offY[i];
+      const disp = gm[i] ? 0.6 : Math.sqrt(dx * dx + dy * dy) / S, sp = Math.sqrt(ux * ux + uy * uy);
+      let b = base * (1 - 0.32 * z) + scar[i] * 0.16 + mark[i] * 0.22 + lit[i] * 0.55 + fly[i] + Math.min(0.7, disp * 0.32 + sp / 1100);
+      let r = (1 + Math.min(0.6, disp * 0.14 + sp / 4500)) * (1 - 0.3 * z) + fly[i] * 0.6 + mark[i] * 0.15;
+      if (gm[i]) { b *= Math.min(2.2, gsc[i]); r *= Math.min(1.8, Math.sqrt(gsc[i])); }
+      else b *= galDim;
+      b *= glob * dk[i] * fa[i];
+      let tx = ux * SHUTTER, ty = uy * SHUTTER;
+      const L = Math.sqrt(tx * tx + ty * ty);
+      if (L > 90) { tx *= 90 / L; ty *= 90 / L; }
+      G[o] = x; G[o + 1] = y; G[o + 2] = x - tx; G[o + 3] = y - ty; G[o + 4] = b; G[o + 5] = r;
     }
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, iBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, G);
-    gl.drawArrays(gl.POINTS, 0, N);
+    IA.drawArraysInstancedANGLE(gl.TRIANGLES, 0, 6, N);
   }
 
-  // ---------- loop ----------
+  // ================= loop =================
   let running = false, last = 0, hiddenAt = 0, saveClock = 0;
   function frame(t) {
     if (!running) return;
@@ -375,7 +836,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     for (let s = 0; s < steps; s++) update(h);
     render();
     saveClock += dt;
-    if (saveClock > 15) { saveClock = 0; save(); }
+    if (saveClock > 15) { saveClock = 0; save(); remapMarks(); }
   }
   function start() {
     if (running) return;
@@ -384,7 +845,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   }
   function pause() {
     if (!running) return;
-    running = false; save(); hiddenAt = Date.now(); P.clear();
+    running = false; save(); hiddenAt = Date.now(); P.clear(); galEnd();
   }
   function resume() {
     if (running) return;
@@ -401,12 +862,14 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     clearTimeout(rsT);
     rsT = setTimeout(function () {
       if (Math.abs(window.innerWidth - W) < 2 && Math.abs(window.innerHeight - H) < 2) return;
-      save(); build(); load(); scatter(0.15);
+      save(); galEnd(); build(); load(); remapMarks(); scatter(0.15);
     }, 200);
   });
 
   build();
   const lastSeen = load();
+  rollDay();
+  remapMarks();
   scatter(lastSeen ? awayAmount((Date.now() - lastSeen) / 1000) : 1);
   start();
 })();

@@ -121,23 +121,41 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (hasFocus) hideBars();
     }
 
-    // ---- tilt: gravity vector to the page ----
+    // ---- motion: raw accelerometer (tilt, face down), linear acceleration (slosh, shake), gyroscope (twist) ----
+    private final float[] acc = {0f, 0f, 9.81f}, lin = new float[3], gyr = new float[3], grav = {0f, 0f, 9.81f};
+    private boolean haveLin = false;
+
     private void startSensors() {
         try {
             if (sm == null) sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
             if (sm == null) return;
-            Sensor g = sm.getDefaultSensor(Sensor.TYPE_GRAVITY);
-            if (g == null) g = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            Sensor a = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            Sensor l = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            Sensor g = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            haveLin = l != null;
+            if (a != null) sm.registerListener(this, a, SensorManager.SENSOR_DELAY_GAME);
+            if (l != null) sm.registerListener(this, l, SensorManager.SENSOR_DELAY_GAME);
             if (g != null) sm.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME);
         } catch (Throwable ignored) { }
     }
 
     @Override
     public void onSensorChanged(SensorEvent e) {
+        int t = e.sensor.getType();
+        if (t == Sensor.TYPE_LINEAR_ACCELERATION) { System.arraycopy(e.values, 0, lin, 0, 3); return; }
+        if (t == Sensor.TYPE_GYROSCOPE) { System.arraycopy(e.values, 0, gyr, 0, 3); return; }
+        if (t != Sensor.TYPE_ACCELEROMETER) return;
+        System.arraycopy(e.values, 0, acc, 0, 3);
+        for (int i = 0; i < 3; i++) {
+            grav[i] = grav[i] * 0.9f + acc[i] * 0.1f;
+            if (!haveLin) lin[i] = acc[i] - grav[i];
+        }
         long now = SystemClock.uptimeMillis();
-        if (now - lastPush < 16) return;
+        if (now - lastPush < 14) return;
         lastPush = now;
-        web.evaluateJavascript(String.format(java.util.Locale.US, "window.__g&&__g(%.3f,%.3f)", e.values[0], e.values[1]), null);
+        web.evaluateJavascript(String.format(java.util.Locale.US,
+                "window.__m&&__m(%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f)",
+                acc[0], acc[1], acc[2], lin[0], lin[1], lin[2], gyr[0], gyr[1], gyr[2]), null);
     }
 
     @Override

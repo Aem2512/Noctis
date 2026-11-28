@@ -1,4 +1,4 @@
-name: Build Void APK
+name: Build Noctis APK
 
 on:
   workflow_dispatch:
@@ -44,9 +44,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(grep -m1 "versionName" android/app/build.gradle | sed "s/.*'\(.*\)'.*/\1/")
-          cp android/app/build/outputs/apk/release/app-release.apk "Void-$V.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "Noctis-$V.apk"
           if gh release view "v$V" >/dev/null 2>&1; then
-            gh release upload "v$V" "Void-$V.apk" --clobber
+            gh release upload "v$V" "Noctis-$V.apk" --clobber
           else
-            gh release create "v$V" "Void-$V.apk" --title "Void $V" --notes "Void $V"
+            gh release create "v$V" "Noctis-$V.apk" --title "Noctis $V" --notes "Noctis $V"
           fi
