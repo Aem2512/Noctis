@@ -1,0 +1,6 @@
+node_modules/
+*.p12
+*.keystore
+android/.gradle/
+android/app/build/
+android/app/src/main/assets/

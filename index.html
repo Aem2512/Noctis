@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Void</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;background:#000}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+(function () {
+  const cv = document.getElementById('c');
+  const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  if (!gl) return;
+
+  // ---------- drawing: every dot is one soft point, added together so crowded dots glow ----------
+  const VS = 'attribute vec4 a;uniform vec2 r;varying float b;' +
+    'void main(){vec2 p=a.xy/r*2.0-1.0;gl_Position=vec4(p.x,-p.y,0.0,1.0);gl_PointSize=a.w;b=a.z;}';
+  const FS = 'precision mediump float;varying float b;' +
+    'void main(){float d=length(gl_PointCoord-0.5)*2.0;float c=1.0-smoothstep(0.30,0.48,d);' +
+    'float h=max(1.0-d,0.0);h*=h;float v=b*(c+h*b*0.55);gl_FragColor=vec4(v,v,v,1.0);}';
+  function shader(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const aLoc = gl.getAttribLocation(prog, 'a');
+  const rLoc = gl.getUniformLocation(prog, 'r');
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(aLoc);
+  gl.vertexAttribPointer(aLoc, 4, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.clearColor(0, 0, 0, 1);
+
+  // ---------- haptics (Android bridge; silent elsewhere) ----------
+  const NV = window.Native || null;
+  let lastHap = 0;
+  function hap(kind, s) {
+    if (!NV) return;
+    const n = performance.now();
+    if (kind === 0 && n - lastHap < 28) return;
+    lastHap = n;
+    try { if (kind) NV.thud(s); else NV.tick(s); } catch (e) { }
+  }
+
+  // ---------- field state ----------
+  let W, H, DPR, S, cols, rows, N, cx, cy;
+  let hx, hy, px, py, vx, vy, ms, scar, G;
+  let FC, GW, GH, fu, fv, fu2, fv2;
+  const LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'void.v1';
+
+  function build() {
+    DPR = Math.min(window.devicePixelRatio || 1, 3);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.uniform2f(rLoc, W, H);
+    S = Math.max(9, Math.min(W, H) / 34);
+    cols = Math.ceil(W / S) + 5; rows = Math.ceil(H / S) + 5; N = cols * rows;
+    cx = W / 2; cy = H / 2;
+    const ox = (W - (cols - 1) * S) / 2, oy = (H - (rows - 1) * S) / 2;
+    hx = new Float32Array(N); hy = new Float32Array(N);
+    px = new Float32Array(N); py = new Float32Array(N);
+    vx = new Float32Array(N); vy = new Float32Array(N);
+    ms = new Float32Array(N); scar = new Float32Array(N);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      hx[k] = px[k] = ox + i * S; hy[k] = py[k] = oy + j * S;
+      ms[k] = 0.7 + Math.random() * 0.6;
+    }
+    G = new Float32Array(N * 4);
+    gl.bufferData(gl.ARRAY_BUFFER, G.byteLength, gl.DYNAMIC_DRAW);
+    FC = S * 1.8; GW = Math.ceil(W / FC) + 3; GH = Math.ceil(H / FC) + 3;
+    fu = new Float32Array(GW * GH); fv = new Float32Array(GW * GH);
+    fu2 = new Float32Array(GW * GH); fv2 = new Float32Array(GW * GH);
+  }
+
+  // ---------- the fluid: a coarse velocity grid that carries the gaps ----------
+  function bil(a, gx, gy) {
+    if (gx < 0) gx = 0; else if (gx > GW - 1.001) gx = GW - 1.001;
+    if (gy < 0) gy = 0; else if (gy > GH - 1.001) gy = GH - 1.001;
+    const i = gx | 0, j = gy | 0, fx = gx - i, fy = gy - j, k = j * GW + i;
+    return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + GW] * (1 - fx) + a[k + GW + 1] * fx) * fy;
+  }
+  function fluidStep(dt) {
+    const s = dt / FC;
+    for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
+      const k = j * GW + i;
+      fu2[k] = bil(fu, i - fu[k] * s, j - fv[k] * s);
+      fv2[k] = bil(fv, i - fu[k] * s, j - fv[k] * s);
+    }
+    const dc = Math.exp(-dt * 1.3) * 0.125;
+    for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
+      const k = j * GW + i;
+      fu[k] = (fu2[k] * 4 + fu2[k - 1] + fu2[k + 1] + fu2[k - GW] + fu2[k + GW]) * dc;
+      fv[k] = (fv2[k] * 4 + fv2[k - 1] + fv2[k + 1] + fv2[k - GW] + fv2[k + GW]) * dc;
+    }
+  }
+  function cells(x, y, rad, fn) {
+    const gx = x / FC + 1, gy = y / FC + 1, rr = rad / FC;
+    const i0 = Math.max(1, Math.floor(gx - rr)), i1 = Math.min(GW - 2, Math.ceil(gx + rr));
+    const j0 = Math.max(1, Math.floor(gy - rr)), j1 = Math.min(GH - 2, Math.ceil(gy + rr));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const dx = (i - gx) * FC, dy = (j - gy) * FC, d = Math.sqrt(dx * dx + dy * dy);
+      if (d < rad) fn(j * GW + i, dx, dy, d);
+    }
+  }
+  function splat(x, y, tu, tv, rad, rate) {
+    cells(x, y, rad, function (k, dx, dy, d) {
+      const w = Math.exp(-(d * d) / (rad * rad) * 2.5) * rate;
+      fu[k] += (tu - fu[k]) * w; fv[k] += (tv - fv[k]) * w;
+    });
+  }
+  function swirl(x, y, rad, om, rate) {
+    cells(x, y, rad, function (k, dx, dy, d) {
+      if (d < 1) return;
+      let f = 1 - d / rad; f = f * f * (3 - 2 * f);
+      const sp = Math.max(-480, Math.min(480, om * d));
+      const w = rate * f;
+      fu[k] += (-dy / d * sp - fu[k]) * w; fv[k] += (dx / d * sp - fv[k]) * w;
+    });
+  }
+
+  // ---------- memory: where you touched stays faintly lit for hours ----------
+  function save() {
+    try {
+      let s = '';
+      for (let i = 0; i < N; i++) s += String.fromCharCode(Math.round(Math.min(1, scar[i]) * 255));
+      localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), c: cols, r: rows, s: btoa(s) }));
+    } catch (e) { }
+  }
+  function load() {
+    try {
+      const o = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (!o || !o.t) return 0;
+      if (o.c === cols && o.r === rows && o.s) {
+        const b = atob(o.s), f = Math.exp(-Math.max(0, (Date.now() - o.t) / 1000) * LN2 / HALF_LIFE);
+        for (let i = 0; i < N && i < b.length; i++) scar[i] = b.charCodeAt(i) / 255 * f;
+      }
+      return o.t;
+    } catch (e) { return 0; }
+  }
+
+  // ---------- coming back: the dots have drifted while you were away and gather again ----------
+  let gT = 99, GD = 3.8, gAmt = 0, greeted = true, fadeT = 0;
+  function awayAmount(sec) { return Math.max(0, Math.min(1, Math.log10(1 + sec / 20) / 2.6)); }
+  function scatter(amt) {
+    fadeT = 0;
+    if (amt < 0.04) return;
+    const R = Math.max(W, H) * 0.6 * amt;
+    for (let i = 0; i < N; i++) {
+      if (amt > 0.97) { px[i] = Math.random() * W; py[i] = Math.random() * H; }
+      else { const a = Math.random() * 6.2832, r = R * Math.sqrt(Math.random()); px[i] = hx[i] + Math.cos(a) * r; py[i] = hy[i] + Math.sin(a) * r; }
+      vx[i] = (Math.random() - 0.5) * 20; vy[i] = (Math.random() - 0.5) * 20;
+    }
+    gT = 0; gAmt = amt; greeted = false;
+  }
+
+  // ---------- touch ----------
+  const P = new Map();
+  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0;
+  const rings = [];
+  cv.addEventListener('pointerdown', function (e) {
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { }
+    const n = performance.now();
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY, vx: 0, vy: 0, lt: n, mt: n, still: 0, h: 0, acc: 0, held: false });
+    idle = 0;
+  });
+  cv.addEventListener('pointermove', function (e) {
+    const p = P.get(e.pointerId); if (!p) return;
+    const n = performance.now(), dt = (n - p.lt) / 1000, dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (dt > 0.001) { const a = Math.min(1, dt * 25); p.vx += (dx / dt - p.vx) * a; p.vy += (dy / dt - p.vy) * a; }
+    p.x = e.clientX; p.y = e.clientY; p.lt = n;
+    const m = Math.sqrt(dx * dx + dy * dy);
+    p.acc += m; if (m > 0.5) p.mt = n;
+  });
+  function up(e) {
+    const p = P.get(e.pointerId); if (!p) return;
+    const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+    if (e.type === 'pointerup' && performance.now() - p.mt < 70 && sp > 1300) {
+      if (rings.length > 3) rings.shift();
+      rings.push({ x: p.x, y: p.y, t: 0, a: Math.min(1.2, sp / 4500) });
+      splat(p.x, p.y, p.vx * 0.5, p.vy * 0.5, S * 5, 0.8);
+      hap(1, Math.max(0.35, Math.min(1, sp / 5000)));
+    }
+    P.delete(e.pointerId);
+  }
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // ---------- tilt: the field leans like sand, then settles into how you hold it ----------
+  const gR = [0, 0], gS = [0, 0], gB = [0, 0];
+  let nativeG = false, gInit = false;
+  window.__g = function (x, y) { nativeG = true; gR[0] = -x / 9.81; gR[1] = y / 9.81; };
+  window.addEventListener('devicemotion', function (e) {
+    if (nativeG) return;
+    const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+    gR[0] = -a.x / 9.81; gR[1] = a.y / 9.81;
+  });
+
+  // ---------- patterns the field drifts into when left alone ----------
+  const o1 = [0, 0], o2 = [0, 0];
+  let T = 0, pa = 0, PT = 0;
+  function patt(id, x, y, o) {
+    const dx = x - cx, dy = y - cy, r = Math.sqrt(dx * dx + dy * dy) + 1e-3;
+    if (id === 0) {
+      const s = Math.sin(r * 0.034 - T * 0.55 + 3 * Math.atan2(dy, dx));
+      o[0] = dx / r * s; o[1] = dy / r * s;
+    } else if (id === 1) {
+      let ax = x - cx, ay = y - H * 0.3, d = Math.sqrt(ax * ax + ay * ay) + 1e-3, s = Math.sin(d * 0.055 - T * 0.9) * 0.6;
+      o[0] = ax / d * s; o[1] = ay / d * s;
+      ax = x - cx; ay = y - H * 0.7; d = Math.sqrt(ax * ax + ay * ay) + 1e-3; s = Math.sin(d * 0.055 - T * 0.9) * 0.6;
+      o[0] += ax / d * s; o[1] += ay / d * s;
+    } else {
+      const s = Math.sin(r * 0.042 - T * 0.4) * Math.cos(6 * Math.atan2(dy, dx) + T * 0.12);
+      o[0] = dx / r * s; o[1] = dy / r * s;
+    }
+  }
+  function ease(t) { return t <= 0 ? 0 : t >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t); }
+
+  // ---------- simulation step ----------
+  let bs = 1, bb = 1, scarClock = 0;
+  const ps = [];
+  function update(dt) {
+    T += dt;
+    ps.length = 0; P.forEach(function (p) { ps.push(p); });
+    const n = ps.length;
+    idle = n ? 0 : idle + dt;
+
+    // breathing: 4 s in, 6 s out
+    const ph = T % 10, b = ph < 4 ? ease(ph / 4) : 1 - ease((ph - 4) / 6);
+    bs = 1 + 0.014 * (b - 0.5); bb = 0.84 + 0.16 * b;
+
+    // gathering after a scatter
+    let gk = 1;
+    if (gT < GD) {
+      gT += dt; gk = 0.05 + 0.95 * ease(gT / GD);
+      if (!greeted && gT > GD - 0.3) { greeted = true; if (gAmt > 0.3) hap(0, 0.3); }
+    }
+    fadeT += dt;
+
+    // stillness patterns
+    const pt = idle > 16 ? 1 : 0;
+    pa += (pt - pa) * Math.min(1, dt * (pt ? 0.12 : 1.6));
+    if (pa > 0.01) PT += dt;
+    const cur = Math.floor(PT / 48) % 3, loc = PT % 48, mix = loc > 40 ? ease((loc - 40) / 8) : 0, nxt = (cur + 1) % 3;
+    const pA = 0.55 * S * pa;
+
+    // tilt
+    if (!gInit && (gR[0] || gR[1])) { gInit = true; gS[0] = gB[0] = gR[0]; gS[1] = gB[1] = gR[1]; }
+    const sa = Math.min(1, dt * 12), sb = Math.min(1, dt * 0.25);
+    for (let k = 0; k < 2; k++) { gS[k] += (gR[k] - gS[k]) * sa; gB[k] += (gS[k] - gB[k]) * sb; }
+    const GS = 1400, gex = Math.max(-1, Math.min(1, gS[0] - gB[0])) * GS, gey = Math.max(-1, Math.min(1, gS[1] - gB[1])) * GS;
+
+    // fingers
+    const now = performance.now();
+    for (let q = 0; q < n; q++) {
+      const p = ps[q];
+      if (now - p.mt > 40) { const d = Math.exp(-dt * 14); p.vx *= d; p.vy *= d; }
+      const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      if (sp < 45) p.still += dt; else p.still = Math.max(0, p.still - dt * 4);
+      const ht = (n === 1 && p.still > 0.45) ? 1 : 0;
+      p.h += (ht - p.h) * Math.min(1, dt * (ht ? 1.1 : 3.5));
+      if (n === 1 && p.h > 0.93 && !p.held) { p.held = true; hap(0, 0.45); }
+      if (p.h < 0.5) p.held = false;
+      if (sp > 30) splat(p.x, p.y, p.vx * 0.7, p.vy * 0.7, S * 3.2, Math.min(1, dt * 30));
+      const step = S * 1.5;
+      if (p.acc >= step) { p.acc %= step; if (sp > 60) hap(0, 0.12 + Math.min(0.45, sp / 2600)); }
+    }
+    if (n >= 2) {
+      const a = ps[0], c = ps[1];
+      const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2, dd = Math.sqrt((c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y));
+      const an = Math.atan2(c.y - a.y, c.x - a.x);
+      if (twoT === 0) { pairA = an; omM = 0; }
+      let da = an - pairA; if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
+      pairA = an; twoT += dt;
+      omM += (da / dt - omM) * Math.min(1, dt * 10);
+      if (Math.abs(omM) > 0.3) spin = omM > 0 ? 1 : -1;
+      const om = spin * 1.6 * Math.min(1, twoT / 1.2) + omM * 1.2;
+      swirl(mx, my, dd * 0.5 + S * 4, om, Math.min(1, dt * 6));
+      rotAcc += Math.abs(om) * dt;
+      if (rotAcc > 0.5) { rotAcc = 0; hap(0, 0.16); }
+    } else twoT = 0;
+
+    for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 2.8) rings.splice(q, 1); }
+
+    fluidStep(dt);
+
+    // dots
+    const K0 = 62 * gk, D = 7.5, R = S * 4.6, R2 = R * R, PF = 9500, LR = S * 11, LR2 = LR * LR;
+    const rw = S * 2.2, nr = rings.length;
+    for (let i = 0; i < N; i++) {
+      const bx = cx + (hx[i] - cx) * bs, by = cy + (hy[i] - cy) * bs;
+      let tx = bx, ty = by;
+      if (pA > 0.01) {
+        patt(cur, bx, by, o1);
+        if (mix > 0) { patt(nxt, bx, by, o2); o1[0] += (o2[0] - o1[0]) * mix; o1[1] += (o2[1] - o1[1]) * mix; }
+        tx += o1[0] * pA; ty += o1[1] * pA;
+      }
+      const x = px[i], y = py[i];
+      let ax = 0, ay = 0;
+      for (let q = 0; q < n; q++) {
+        const p = ps[q];
+        if (p.h > 0.01) {
+          const dx = tx - p.x, dy = ty - p.y, d2 = dx * dx + dy * dy;
+          if (d2 < LR2) {
+            let f = 1 - Math.sqrt(d2) / LR; f = f * f * (3 - 2 * f);
+            const s = 1 - 0.62 * p.h * f;
+            tx = p.x + dx * s; ty = p.y + dy * s;
+          }
+        }
+        const dx = x - p.x, dy = y - p.y, d2 = dx * dx + dy * dy;
+        if (d2 < R2) {
+          const d = Math.sqrt(d2) + 0.01, f = 1 - d / R, rep = 1 - p.h;
+          if (rep > 0.01) { const a = f * f * PF * rep / d; ax += dx * a; ay += dy * a; }
+          const sc = scar[i] + dt * 0.35 * f; scar[i] = sc > 1 ? 1 : sc;
+        }
+      }
+      for (let q = 0; q < nr; q++) {
+        const r = rings[q], dx = x - r.x, dy = y - r.y, d = Math.sqrt(dx * dx + dy * dy) + 0.01;
+        const w = (d - r.t * 720) / rw;
+        if (w > -3 && w < 3) { const a = Math.exp(-w * w) * r.a * 4200 * Math.exp(-r.t * 1.6) / d; ax += dx * a; ay += dy * a; }
+      }
+      const gx = x / FC + 1, gy = y / FC + 1, u = bil(fu, gx, gy), v = bil(fv, gx, gy);
+      const fs = Math.abs(u) + Math.abs(v), k = K0 / (1 + fs * 0.03), c = Math.min(1, fs / 50) * 9;
+      const m = ms[i];
+      ax += (tx - x) * k + (u - vx[i]) * c - vx[i] * D + gex * m;
+      ay += (ty - y) * k + (v - vy[i]) * c - vy[i] * D + gey * m;
+      vx[i] += ax * dt; vy[i] += ay * dt;
+      px[i] = x + vx[i] * dt; py[i] = y + vy[i] * dt;
+    }
+
+    scarClock += dt;
+    if (scarClock > 1) {
+      const f = Math.exp(-scarClock * LN2 / HALF_LIFE);
+      for (let i = 0; i < N; i++) scar[i] *= f;
+      scarClock = 0;
+    }
+  }
+
+  function render() {
+    const fade = ease(fadeT / 2.2), base = 0.27 * bb;
+    for (let i = 0, o = 0; i < N; i++, o += 4) {
+      const x = px[i], y = py[i];
+      const dx = x - (cx + (hx[i] - cx) * bs), dy = y - (cy + (hy[i] - cy) * bs);
+      const disp = Math.sqrt(dx * dx + dy * dy) / S, sp = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
+      G[o] = x; G[o + 1] = y;
+      G[o + 2] = (base + scar[i] * 0.16 + Math.min(0.7, disp * 0.32 + sp / 1100)) * fade;
+      G[o + 3] = (5 + Math.min(3, disp * 0.7 + sp / 900)) * DPR;
+    }
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, G);
+    gl.drawArrays(gl.POINTS, 0, N);
+  }
+
+  // ---------- loop ----------
+  let running = false, last = 0, hiddenAt = 0, saveClock = 0;
+  function frame(t) {
+    if (!running) return;
+    requestAnimationFrame(frame);
+    let dt = (t - last) / 1000; last = t;
+    if (!(dt > 0)) return;
+    if (dt > 0.05) dt = 0.05;
+    const steps = Math.ceil(dt * 120 - 0.05) || 1, h = dt / steps;
+    for (let s = 0; s < steps; s++) update(h);
+    render();
+    saveClock += dt;
+    if (saveClock > 15) { saveClock = 0; save(); }
+  }
+  function start() {
+    if (running) return;
+    running = true;
+    requestAnimationFrame(function (t) { last = t; requestAnimationFrame(frame); });
+  }
+  function pause() {
+    if (!running) return;
+    running = false; save(); hiddenAt = Date.now(); P.clear();
+  }
+  function resume() {
+    if (running) return;
+    if (hiddenAt) scatter(awayAmount((Date.now() - hiddenAt) / 1000));
+    start();
+  }
+  window.__pause = pause;
+  window.__resume = resume;
+  document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); else resume(); });
+  window.addEventListener('pagehide', save);
+
+  let rsT = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(rsT);
+    rsT = setTimeout(function () {
+      if (Math.abs(window.innerWidth - W) < 2 && Math.abs(window.innerHeight - H) < 2) return;
+      save(); build(); load(); scatter(0.15);
+    }, 200);
+  });
+
+  build();
+  const lastSeen = load();
+  scatter(lastSeen ? awayAmount((Date.now() - lastSeen) / 1000) : 1);
+  start();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+name: Build Void APK
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build signed APK
+        env:
+          KS_B64: ${{ secrets.VOID_KEYSTORE_B64 }}
+          VOID_KS_PASS: ${{ secrets.VOID_KEYSTORE_PASS }}
+        run: |
+          set -e
+          if [ -z "$KS_B64" ] || [ -z "$VOID_KS_PASS" ]; then echo "Signing secrets are missing"; exit 1; fi
+          export VOID_KS="$RUNNER_TEMP/void.p12"
+          echo "$KS_B64" | tr -d '[:space:]' | base64 -d > "$VOID_KS"
+          mkdir -p android/app/src/main/assets
+          cp index.html android/app/src/main/assets/index.html
+          cd android
+          gradle assembleRelease --no-daemon
+          rm -f "$VOID_KS"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(grep -m1 "versionName" android/app/build.gradle | sed "s/.*'\(.*\)'.*/\1/")
+          cp android/app/build/outputs/apk/release/app-release.apk "Void-$V.apk"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" "Void-$V.apk" --clobber
+          else
+            gh release create "v$V" "Void-$V.apk" --title "Void $V" --notes "Void $V"
+          fi
