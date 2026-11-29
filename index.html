@@ -415,7 +415,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= long hold: a 3D galaxy around the finger that spins faster every second, then Singularity -> Nova =================
   const GX = { on: false };
-  const TC = 17, OMX = 28;   // spin-up time before the collapse, and the top spin speed (rad/s)
+  const TC = 15, OMX = 22;   // spin-up time before the collapse, and the top spin speed (rad/s)
   let flashT = 99;
   let GS = null, GK = 0;
   function galPick(p) {
@@ -491,9 +491,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     GX.cx += (p.x - GX.cx) * fk; GX.cy += (p.y - GX.cy) * fk;
     const mdx = GX.cx - pcx, mdy = GX.cy - pcy, tt = Math.min(t, TC);
     const Ks = 16 * Math.pow(1.33, tt), Cs = 0.7 * Math.sqrt(Ks), loose = 1 / (1 + 0.3 * tt), emax = GX.Rg * 0.7;
-    let Om = (0.5 + (OMX - 0.5) * Math.min(t, TC) / TC) * (0.45 + 0.55 * ease(t / 3)), shrink = 1, flat = 0, boost = 0;
+    const lin = 1 - 0.75 * Math.min(t, TC) / TC;   // it shrinks steadily as it speeds up
+    let Om = (0.5 + (OMX - 0.5) * Math.min(t, TC) / TC) * (0.45 + 0.55 * ease(t / 3)), shrink = lin, flat = 0, boost = 0;
     if (tc > 0) {
-      if (tc < 1.6) { const k = ease(tc / 1.6); shrink = Math.pow(1 - k, 1.5); Om *= 1 + 4 * k; flat = k; boost = k * 0.9; }
+      if (tc < 1.6) { const k = ease(tc / 1.6); shrink = lin * Math.pow(1 - k, 1.5); Om *= 1 + 4 * k; flat = k; boost = k * 0.9; }
       else { shrink = 0; flat = 1; boost = 1.2; }
     }
     const tiltX = clamp(gS[0] - gB[0], -1, 1), tiltY = clamp(gS[1] - gB[1], -1, 1);
@@ -525,10 +526,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         const u = ex * cq + ey * sq, v = (-ex * sq + ey * cq) / Math.max(0.35, Math.cos(GX.inc));
         GX.a[k] = Math.atan2(v, u); GX.cr[k] = Math.min(GX.Rg * 2.5, Math.hypot(u, v));
       }
-      GX.cr[k] += (r0 - GX.cr[k]) * pull;
+      GX.cr[k] += (r0 * shrink - GX.cr[k]) * (tc > 0 ? Math.min(1, dt * 10) : pull);
       const cr = GX.cr[k];
       GX.a[k] += Om * (0.55 + 1.6 * c0 / (cr + c0)) * dt;
-      const r = cr * shrink + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
+      const r = cr + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
       const X = r * Math.cos(a), Z = r * Math.sin(a), Y = GX.h[k] * shrink;
       const sy = Z * ci - Y * si, dep = Z * si + Y * ci, sc = Fp / (Fp + dep);
       const ox = X * sc, oy = sy * sc;
@@ -845,11 +846,37 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       o[0] = ax / d * s; o[1] = ay / d * s;
       ax = x - cx; ay = y - H * 0.7; d = Math.sqrt(ax * ax + ay * ay) + 1e-3; s = Math.sin(d * 0.055 - T * 0.9) * 0.6;
       o[0] += ax / d * s; o[1] += ay / d * s;
-    } else {
+    } else if (id === 2) {   // mandala
       const s = Math.sin(r * 0.042 - T * 0.4) * Math.cos(6 * Math.atan2(dy, dx) + T * 0.12);
       o[0] = dx / r * s; o[1] = dy / r * s;
+    } else if (id === 3) {   // ripples from the centre
+      const s = Math.sin(r * 0.05 - T * 1.1) * 0.85;
+      o[0] = dx / r * s; o[1] = dy / r * s;
+    } else if (id === 4) {   // whirl: rings turning opposite ways
+      const s = Math.sin(r * 0.025 - T * 0.35);
+      o[0] = -dy / r * s; o[1] = dx / r * s;
+    } else if (id === 5) {   // silk: rows sliding like cloth in wind
+      o[0] = Math.sin(y * 0.03 - T * 0.6) * 0.85; o[1] = Math.sin(x * 0.02 + T * 0.4) * 0.25;
+    } else if (id === 6) {   // drifting currents (a slowly moving flow field)
+      const a = x * 0.012 + T * 0.21, b = y * 0.011 - T * 0.17, c = (x + y) * 0.02 + T * 0.3;
+      const px_ = 0.012 * Math.cos(a) * Math.cos(b) + 0.01 * Math.cos(c), py_ = -0.011 * Math.sin(a) * Math.sin(b) + 0.01 * Math.cos(c);
+      o[0] = py_ * 55; o[1] = -px_ * 55;
+    } else if (id === 7) {   // three slow orbiting pulses
+      o[0] = 0; o[1] = 0;
+      const R0 = Math.min(W, H) * 0.28, fall = Math.min(W, H) * 0.35;
+      for (let q = 0; q < 3; q++) {
+        const an = T * 0.22 + q * 2.0944, ex = x - (cx + Math.cos(an) * R0), ey = y - (cy + Math.sin(an) * R0), d = Math.sqrt(ex * ex + ey * ey) + 1e-3;
+        const s = Math.sin(d * 0.06 - T * 1.2) * Math.exp(-d / fall);
+        o[0] += ex / d * s; o[1] += ey / d * s;
+      }
+    } else {   // square ripples
+      const m = Math.max(Math.abs(dx), Math.abs(dy)) + 1e-3, s = Math.sin(m * 0.05 - T * 0.7) * 0.8;
+      o[0] = dx / m * s; o[1] = dy / m * s;
     }
   }
+  const NPAT = 9, patSeq = [];
+  for (let q = 0; q < NPAT; q++) patSeq.push(q);
+  for (let q = NPAT - 1; q > 0; q--) { const j = Math.floor(Math.random() * (q + 1)); const t = patSeq[q]; patSeq[q] = patSeq[j]; patSeq[j] = t; }
 
   // ================= simulation step =================
   let bs = 1, bb = 1, scarClock = 0, galDim = 1;
@@ -902,7 +929,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const pt = idle > 16 ? 1 : 0;
     pa += (pt - pa) * Math.min(1, dt * (pt ? 0.12 : 1.6));
     if (pa > 0.01) PT += dt;
-    const cur = Math.floor(PT / 48) % 3, loc = PT % 48, mix = loc > 40 ? ease((loc - 40) / 8) : 0, nxt = (cur + 1) % 3;
+    const pn = Math.floor(PT / 36), cur = patSeq[pn % NPAT], loc = PT % 36, mix = loc > 28 ? ease((loc - 28) / 8) : 0, nxt = patSeq[(pn + 1) % NPAT];
     const pA = 0.55 * S * pa;
 
     // shape morph
