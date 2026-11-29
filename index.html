@@ -75,9 +75,9 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= field =================
   let W, H, DPR, S, cols, rows, N, cx, cy, ox0, oy0;
-  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, gm, G;
+  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, hb, gm, G;
   let FC, GW, GH, fu, fv, fu2, fv2;
-  const LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'noctis.v1';
+  const MG = 0.55, LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'noctis.v1';
 
   function build() {
     DPR = Math.min(window.devicePixelRatio || 1, 3);
@@ -86,12 +86,12 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     gl.viewport(0, 0, cv.width, cv.height);
     gl.uniform2f(rLoc, W, H);
     S = Math.max(9, Math.min(W, H) / 34);
-    cols = Math.ceil(W / S) + 5; rows = Math.ceil(H / S) + 5; N = cols * rows;
+    cols = Math.ceil(W * (1 + 2 * MG) / S) + 5; rows = Math.ceil(H * (1 + 2 * MG) / S) + 5; N = cols * rows;
     cx = W / 2; cy = H / 2;
     ox0 = (W - (cols - 1) * S) / 2; oy0 = (H - (rows - 1) * S) / 2;
     const F = function () { return new Float32Array(N); };
     hx = F(); hy = F(); px = F(); py = F(); vx = F(); vy = F(); ms = F(); dz = F();
-    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F();
+    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F(); hb = F();
     gm = new Uint8Array(N);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const k = j * cols + i;
@@ -163,7 +163,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const k = j * cols + i; ox[k] = ox0 + i * S; oy[k] = oy0 + j * S; }
       return [ox, oy];
     }
-    const xs = [], ys = [], Rm = Math.hypot(W, H) / 2 + 4 * S;
+    const xs = [], ys = [], Rm = Math.hypot(W, H) * (0.5 + MG) + 4 * S;
     if (type === 1) {
       const a = S * 1.0746, rh = a * 0.866;
       for (let row = -Math.ceil(Rm / rh); row * rh <= Rm; row++) {
@@ -180,7 +180,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       const c = S * 0.5642;
       for (let n = 0; ; n++) { const r = c * Math.sqrt(n + 0.5); if (r > Rm) break; const a = n * 2.39996; xs.push(cx + Math.cos(a) * r); ys.push(cy + Math.sin(a) * r); }
     }
-    const hw = W / 2 + 2.5 * S, hh = H / 2 + 2.5 * S, M = xs.length, key = new Float32Array(M), idx = [];
+    const hw = W * (0.5 + MG) + 2.5 * S, hh = H * (0.5 + MG) + 2.5 * S, M = xs.length, key = new Float32Array(M), idx = [];
     for (let k = 0; k < M; k++) { key[k] = Math.max(Math.abs(xs[k] - cx) / hw, Math.abs(ys[k] - cy) / hh); idx.push(k); }
     idx.sort(function (a, b) { return key[a] - key[b]; });
     for (let k = 0; k < N; k++) { const q = idx[Math.min(k, M - 1)]; ox[k] = xs[q]; oy[k] = ys[q]; }
@@ -289,7 +289,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (amt < 0.04) return;
     const R = Math.max(W, H) * 0.6 * amt;
     for (let i = 0; i < N; i++) {
-      if (amt > 0.97) { px[i] = Math.random() * W; py[i] = Math.random() * H; }
+      if (amt > 0.97) { px[i] = (Math.random() * (1 + 2 * MG) - MG) * W; py[i] = (Math.random() * (1 + 2 * MG) - MG) * H; }
       else { const a = Math.random() * 6.2832, r = R * Math.sqrt(Math.random()); px[i] = hx[i] + Math.cos(a) * r; py[i] = hy[i] + Math.sin(a) * r; }
       vx[i] = (Math.random() - 0.5) * 20; vy[i] = (Math.random() - 0.5) * 20;
     }
@@ -298,17 +298,17 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= touch =================
   const P = new Map();
-  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0, d0 = 0, zoom = 1, zoomT = 1, zx = 0, zy = 0, zStep = 10;
+  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0, d0 = 0, zoom = 1, zoomT = 1, zx = 0, zy = 0, zxe = 0, zye = 0, zStep = 10;
   let T3 = { on: false, t: 0, stage: 0 }, block2 = false, lastTap = null, calmT = 0, handWas = false;
   const rings = [];
-  function ring(x, y, a, sp, w, dec) { if (rings.length > 7) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec }); }
+  function ring(x, y, a, sp, w, dec, fd, lt) { if (rings.length > 11) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec, fd: fd || 1e9, lt: lt || 0 }); }
 
   cv.addEventListener('pointerdown', function (e) {
     try { cv.setPointerCapture(e.pointerId); } catch (err) { }
     const n = performance.now(), w = Math.max(e.width || 0, e.height || 0), palm = w >= 55;
     P.set(e.pointerId, {
       x: e.clientX, y: e.clientY, vx: 0, vy: 0, lt: n, mt: n, t0: n, still: 0, h: 0, acc: 0, held: false, trav: 0,
-      palm: palm, w: w, pr: 0, mode: Math.random() < 0.5 ? 'gal' : 'beat', bt: 0, be: 9, beat: 0, done: false,
+      palm: palm, w: w, pr: 0, mode: Math.random() < 0.5 ? 'gal' : 'beat', bt: -0.35, bk: 0, pt: 0, beat: 0, done: false,
       real: true, str: 1, rad: 0
     });
     idle = 0;
@@ -409,7 +409,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     for (let i = 0; i < N; i++) {
       if (fa[i] < 0.5) continue;
       const dx = px[i] - p.x, dy = py[i] - p.y, d = Math.sqrt(dx * dx + dy * dy);
-      const pr = d < Rg ? 0.85 * Math.pow(1 - d / Rg, 0.5) + 0.05 : 0.03;
+      if (d >= Rg) continue;
+      const pr = 0.85 * Math.pow(1 - d / Rg, 0.5) + 0.05;
       if (Math.random() < pr) c.push(i);
     }
     for (let k = c.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); const t = c[k]; c[k] = c[j]; c[j] = t; }
@@ -419,12 +420,13 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const m = c.length, rr = [];
     for (let k = 0; k < m; k++) rr.push(Rg * Math.min(1, -Math.log(1 - Math.random() * 0.97) * 0.3));
     rr.sort(function (a, b) { return a - b; });
-    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m);
+    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m); GX.j = new Float32Array(m);
     for (let k = 0; k < m; k++) {
       const i = c[k], r = rr[k];
       gm[i] = 1;
       GX.a[k] = Math.atan2(py[i] - p.y, px[i] - p.x);
       GX.h[k] = gauss() * (r < Rg * 0.12 ? r * 0.6 : r * 0.05 + 2);
+      GX.j[k] = 0.05 + 2.2 * Math.pow(k / m, 0.8) + Math.random() * 0.35;
     }
     Object.assign(GX, { on: true, t: 0, p: p, cx: p.x, cy: p.y, sec: 0, rot: 0, ct: 0, psi: -0.32, inc: 0, Rg: Rg, nova: false });
     hap(0, 0.35, true);
@@ -453,17 +455,17 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const t = GX.t, tc = t - TC, p = GX.p;
     const fk = Math.min(1, dt * 6);
     GX.cx += (p.x - GX.cx) * fk; GX.cy += (p.y - GX.cy) * fk;
-    let Om = 0.55 * Math.pow(1.2, Math.min(t, TC)), shrink = 1, flat = 0, boost = 0;
+    let Om = 0.55 * Math.pow(1.2, Math.min(t, TC)) * (0.45 + 0.55 * ease(t / 3)), shrink = 1, flat = 0, boost = 0;
     if (tc > 0) {
       if (tc < 1.6) { const k = ease(tc / 1.6); shrink = Math.pow(1 - k, 1.5); Om *= 1 + 4 * k; flat = k; boost = k * 0.9; }
       else { shrink = 0; flat = 1; boost = 1.2; }
     }
     const tiltX = clamp(gS[0] - gB[0], -1, 1), tiltY = clamp(gS[1] - gB[1], -1, 1);
-    GX.inc += (ease((t - 0.3) / 3) * 1.25 + tiltY * 0.45 - GX.inc) * Math.min(1, dt * 4);
+    GX.inc += (ease((t - 0.8) / 4.5) * 1.25 + tiltY * 0.45 - GX.inc) * Math.min(1, dt * 4);
     GX.psi += (-0.32 + tiltX * 0.6 - GX.psi) * Math.min(1, dt * 4);
     const inc = GX.inc + (1.5708 - GX.inc) * flat;
     const ci = Math.cos(inc), si = Math.sin(inc), cp = Math.cos(GX.psi), sp = Math.sin(GX.psi);
-    const grab = Math.min(1, dt * (2 + 28 * ease(t / 2.5))), c0 = GX.Rg * 0.18, Fp = 700;
+    const c0 = GX.Rg * 0.18, Fp = 700;
     for (let k = 0; k < GX.idx.length; k++) {
       const i = GX.idx[k], r0 = GX.r[k];
       GX.a[k] += Om * (0.55 + 1.6 * c0 / (r0 + c0)) * dt;
@@ -472,10 +474,11 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       const sy = Z * ci - Y * si, dep = Z * si + Y * ci, sc = Fp / (Fp + dep);
       const ox = X * sc, oy = sy * sc;
       const tx = GX.cx + ox * cp - oy * sp, ty = GX.cy + ox * sp + oy * cp;
+      const w = ease((t - GX.j[k]) / 1.8), grab = Math.min(1, dt * (0.5 + 26 * w * w));
       const nx = px[i] + (tx - px[i]) * grab, ny = py[i] + (ty - py[i]) * grab;
       vx[i] = (nx - px[i]) / dt; vy[i] = (ny - py[i]) / dt;
       px[i] = nx; py[i] = ny;
-      gsc[i] = sc * sc * (dep > 0 ? 0.8 : 1) * (1 + boost);
+      gsc[i] = 1 + (sc * sc * (dep > 0 ? 0.8 : 1) * (1 + boost) - 1) * w;
     }
     // haptics: a knock every second that grows, plus a wheel-like tick that speeds up with the spin
     if (tc < 0) {
@@ -491,21 +494,19 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (tc >= 2.1) nova();
   }
 
-  // ================= idle life: fireflies, drifters, raindrops, ghost finger, patterns, sleep =================
+  // ================= idle life: fireflies, drifters, raindrops, patterns, sleep =================
   const flies = [], drifters = [];
-  let flyT = 1, driftT = 8, nextRain = 0, nextGhost = 0, ghost = null, sleep = 0, deep = 0;
-  const ghostP = { x: 0, y: 0, h: 0, str: 0.6, rad: 0, real: false, beat: 0 };
-  function bez(a, b, c, d, t) { const u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; }
-  function edgePoint() {
-    const s = Math.floor(Math.random() * 4), r = Math.random();
-    return s === 0 ? [r * W, -S] : s === 1 ? [W + S, r * H] : s === 2 ? [r * W, H + S] : [-S, r * H];
+  let flyT = 1, driftT = 8, nextRain = 0, sleep = 0, deep = 0;
+  function visDot() {
+    for (let t = 0; t < 12; t++) { const i = Math.floor(Math.random() * N); if (px[i] > 0 && px[i] < W && py[i] > 0 && py[i] < H) return i; }
+    return -1;
   }
   function idleLife(dt, n) {
     // fireflies (always, when nobody touches)
     flyT -= dt;
     if (n === 0 && flyT <= 0 && flies.length < 8 && deep < 0.5) {
-      const i = Math.floor(Math.random() * N);
-      if (!gm[i] && fa[i] > 0.5) flies.push({ i: i, t: 0 });
+      const i = visDot();
+      if (i >= 0 && !gm[i] && fa[i] > 0.5) flies.push({ i: i, t: 0 });
       flyT = (0.6 + Math.random() * 1.8) * (1 + sleep);
     }
     for (let q = flies.length - 1; q >= 0; q--) {
@@ -517,8 +518,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     // drifters
     driftT -= dt;
     if (idle > 10 && driftT <= 0 && drifters.length < 2 && deep < 0.5) {
-      const i = Math.floor(Math.random() * N);
-      if (!gm[i]) drifters.push({
+      const i = visDot();
+      if (i >= 0 && !gm[i]) drifters.push({
         i: i, t: 0, dur: 14 + Math.random() * 10, A: S * (2.5 + Math.random() * 3),
         f1: 0.15 + Math.random() * 0.25, f2: 0.15 + Math.random() * 0.25, p1: Math.random() * 6.28, p2: Math.random() * 6.28,
         vp: { x: 0, y: 0, h: 0, str: 0.35, rad: S * 1.8, real: false, beat: 0 }
@@ -541,19 +542,6 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       ring(Math.random() * W, Math.random() * H, 0.22, 240, S * 1.2, 1.2);
       if (inHand) hap(0, 0.12);
       nextRain = T + (3 + Math.random() * 6) * (1 + sleep);
-    }
-    // ghost finger
-    if (!ghost && idle > 40 && T > nextGhost && deep < 0.5) {
-      const a = edgePoint(), d = edgePoint();
-      ghost = { t: 0, dur: 7 + Math.random() * 4, a: a, b: [Math.random() * W, Math.random() * H], c: [Math.random() * W, Math.random() * H], d: d };
-    }
-    if (ghost) {
-      ghost.t += dt;
-      const k = ease(ghost.t / ghost.dur), ox = ghostP.x, oy = ghostP.y;
-      ghostP.x = bez(ghost.a[0], ghost.b[0], ghost.c[0], ghost.d[0], k);
-      ghostP.y = bez(ghost.a[1], ghost.b[1], ghost.c[1], ghost.d[1], k);
-      if (ghost.t > dt) splat(ghostP.x, ghostP.y, (ghostP.x - ox) / dt * 0.6, (ghostP.y - oy) / dt * 0.6, S * 3, Math.min(1, dt * 20));
-      if (ghost.t >= ghost.dur || idle === 0) { ghost = null; nextGhost = T + 50 + Math.random() * 40; }
     }
     // shapes
     if (!morph && idle > 60 && T > nextMorph) { startMorph(); nextMorph = T + 90 + Math.random() * 70; }
@@ -623,7 +611,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
     // calm (three-finger tap)
     let calm = 0;
-    if (calmT > 0) { calmT -= dt; calm = 7; pa *= Math.exp(-dt * 6); rings.length = 0; ghost = null; }
+    if (calmT > 0) { calmT -= dt; calm = 7; pa *= Math.exp(-dt * 6); rings.length = 0; }
 
     // stillness patterns
     const pt = idle > 16 ? 1 : 0;
@@ -659,15 +647,30 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       if (n === 1 && p.h > 0.93 && !p.held) { p.held = true; hap(0, 0.45); }
       if (p.h < 0.5) p.held = false;
       // hold modes, chosen at random per touch: heartbeat or galaxy
-      p.beat = 0;
+      p.bk *= Math.exp(-dt * 7);
       if (p.mode === 'beat' && p.h > 0.93) {
-        const bpm = 64 - Math.min(12, (p.still - 1.5) * 0.8), per = 60 / bpm;
-        p.bt += dt;
-        if (p.bt >= per) { p.bt -= per; p.be = 0; hap(0, 0.6, true); hapLater(0, 0.35, 150); }
-        p.be += dt;
-        p.beat = Math.exp(-p.be * 9) + (p.be > 0.15 ? 0.6 * Math.exp(-(p.be - 0.15) * 9) : 0);
+        const bpm = 64 - Math.min(12, Math.max(0, p.still - 3) * 0.8), per = 60 / bpm, sys = 0.32 * Math.sqrt(per);
+        let a = p.bt, b = p.bt + dt;
+        if (b >= per) { a -= per; b -= per; }
+        p.bt = b;
+        const s1 = 0.1, s2 = s1 + sys, fd = Math.min(W, H) * 0.55;
+        const X = function (t) { return a < t && b >= t; };
+        if (X(0)) { hap(0, 0.16, true); p.bk = Math.max(p.bk, 0.15); }
+        if (X(s1)) { hap(1, 0.95, true); p.bk = 1; ring(p.x, p.y, 0.7, 430, S * 1.9, 1.4, fd, 1.4); }
+        if (X(s1 + 0.028)) hap(0, 0.5, true);
+        if (X(s2)) { hap(1, 0.55, true); p.bk = Math.max(p.bk, 0.6); ring(p.x, p.y, 0.38, 470, S * 1.4, 1.7, fd * 0.8, 0.8); }
+        if (X(s2 + 0.035)) hap(0, 0.28, true);
+        if (X(s2 + 0.16)) { hap(0, 0.12, true); p.bk = Math.max(p.bk, 0.1); }
       }
-      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 5) galStart(p);
+      p.beat += (p.bk - p.beat) * Math.min(1, dt * 35);
+      // galaxy build-up: a slow swirl that grows around the finger before it forms
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 0.7) {
+        const k = ease((p.still - 0.7) / 2.1);
+        swirl(p.x, p.y, S * (4 + 6 * k), 0.3 + 1.5 * k, Math.min(1, dt * 4 * k));
+        p.pt += dt;
+        if (p.pt > 0.5 - 0.32 * k) { p.pt = 0; hap(0, 0.06 + 0.2 * k, true); }
+      }
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 2.8) galStart(p);
       if (sp > 30) splat(p.x, p.y, p.vx * 0.7, p.vy * 0.7, S * 3.2, Math.min(1, dt * 30));
       const step = S * 1.5;
       if (p.acc >= step) { p.acc %= step; if (sp > 60 && !GX.on) hap(0, 0.12 + Math.min(0.45, sp / 2600)); }
@@ -691,6 +694,11 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       zoomT = clamp(dd / d0, 0.55, 2); zx = mx; zy = my;
     } else { twoT = 0; zoomT = 1; }
     zoom += (zoomT - zoom) * Math.min(1, dt * (zoomT !== 1 ? 8 : 2.5));
+    if (zoom < 1) {   // keep the zoom-out centre where the field beyond the screen still covers every edge
+      const lim = MG / (1 / zoom - 1);
+      if (lim < 0.5) { zxe = cx; zye = cy; }
+      else { const l = Math.min(1, lim); zxe = clamp(zx, W * (1 - l), W * l); zye = clamp(zy, H * (1 - l), H * l); }
+    } else { zxe = zx; zye = zy; }
     const zs = Math.round(zoom * 10);
     if (zs !== zStep) { zStep = zs; if (n === 2) hap(0, 0.15); }
 
@@ -711,7 +719,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     // galaxy
     if (GX.on) galStep(dt);
     let gd = 1;
-    if (GX.on) { const tc = GX.t - TC; gd = tc > 1.6 ? 0.22 : 1 - 0.35 * ease(GX.t / 2); }
+    if (GX.on) { const tc = GX.t - TC; gd = tc > 1.6 ? 0.22 : 1 - 0.35 * ease(GX.t / 3.5); }
     galDim += (gd - galDim) * Math.min(1, dt * 5);
 
     idleLife(dt, n);
@@ -719,7 +727,6 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     // everything that pushes dots
     vps.length = 0;
     for (let q = 0; q < n; q++) vps.push(rp[q]);
-    if (ghost) { ghostP.rad = S * 4.6; vps.push(ghostP); }
     for (let q = 0; q < drifters.length; q++) vps.push(drifters[q].vp);
     const nv = vps.length;
 
@@ -727,11 +734,11 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     fluidStep(dt, calm);
 
     // dots
-    const K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
-    const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), zm = zoom;
+    const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
+    const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), hbD = Math.exp(-dt / 0.16), zm = zoom;
     const dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
     for (let i = 0; i < N; i++) {
-      lit[i] *= litD;
+      lit[i] *= litD; hb[i] *= hbD;
       // palm darkness
       let tk = 1;
       for (let q = 0; q < np; q++) {
@@ -743,10 +750,13 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       fa[i] += ((focus ? (fr[i] > prog ? 1 : 0) : 1) - fa[i]) * faR;
       if (gm[i]) continue;
 
-      const hX = zx + (hx[i] - zx) * zm, hY = zy + (hy[i] - zy) * zm;
+      const hX = zxe + (hx[i] - zxe) * zm, hY = zye + (hy[i] - zye) * zm;
       const bx = cx + (hX - cx) * bs, by = cy + (hY - cy) * bs;
       const z = dz[i];
       let tx = bx + offX[i] + parX * (z - 0.5), ty = by + offY[i] + parY * (z - 0.5);
+      if ((tx < -EO || tx > W + EO || ty < -EO || ty > H + EO) && (px[i] < -EO || px[i] > W + EO || py[i] < -EO || py[i] > H + EO)) {
+        px[i] = tx; py[i] = ty; vx[i] = vy[i] = 0; hb[i] = 0; continue;
+      }
       if (pA > 0.01) {
         patt(cur, bx, by, o1);
         if (mix > 0) { patt(nxt, bx, by, o2); o1[0] += (o2[0] - o1[0]) * mix; o1[1] += (o2[1] - o1[1]) * mix; }
@@ -760,7 +770,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
           const dx = tx - p.x, dy = ty - p.y, d2 = dx * dx + dy * dy;
           if (d2 < LR2) {
             let f = 1 - Math.sqrt(d2) / LR; f = f * f * (3 - 2 * f);
-            const s = 1 - 0.62 * p.h * f * (1 - 0.2 * p.beat);
+            const s = 1 - 0.62 * p.h * f * (1 - 0.32 * p.beat);
             tx = p.x + dx * s; ty = p.y + dy * s;
           }
         }
@@ -778,7 +788,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       for (let q = 0; q < nr; q++) {
         const r = rings[q], dx = x - r.x, dy = y - r.y, d = Math.sqrt(dx * dx + dy * dy) + 0.01;
         const w = (d - r.t * r.sp) / r.w;
-        if (w > -3 && w < 3) { const a = Math.exp(-w * w) * r.a * 4200 * Math.exp(-r.t * r.dec) / d; ax += dx * a; ay += dy * a; }
+        if (w > -3 && w < 3) {
+          const e = Math.exp(-w * w - r.t * r.dec - d / r.fd), a = e * r.a * 4200 / d; ax += dx * a; ay += dy * a;
+          if (r.lt > 0) { const l = e * r.lt; if (l > hb[i]) hb[i] = l; }
+        }
       }
       const gx = x / FC + 1, gy = y / FC + 1, u = bil(fu, gx, gy), v = bil(fv, gx, gy);
       const fs = Math.abs(u) + Math.abs(v), k = K0 / (1 + fs * 0.03), c = Math.min(1, fs / 50) * 9;
@@ -803,12 +816,14 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const fl = flashT < 0.06 ? flashT / 0.06 : Math.exp(-(flashT - 0.06) * 2.2);
     const glob = ease(fadeT / 2.2) * (1 - 0.62 * sleep) * (1 - deep) * (1 + 0.9 * fl);
     const base = 0.27 * bb;
-    for (let i = 0, o = 0; i < N; i++, o += 6) {
+    let o = 0;
+    for (let i = 0; i < N; i++) {
       const x = px[i], y = py[i], z = dz[i], ux = vx[i], uy = vy[i];
-      const hX = zx + (hx[i] - zx) * zoom, hY = zy + (hy[i] - zy) * zoom;
+      if (x < -110 || x > W + 110 || y < -110 || y > H + 110) continue;
+      const hX = zxe + (hx[i] - zxe) * zoom, hY = zye + (hy[i] - zye) * zoom;
       const dx = x - (cx + (hX - cx) * bs) - offX[i], dy = y - (cy + (hY - cy) * bs) - offY[i];
       const disp = gm[i] ? 0.6 : Math.sqrt(dx * dx + dy * dy) / S, sp = Math.sqrt(ux * ux + uy * uy);
-      let b = base * (1 - 0.32 * z) + scar[i] * 0.16 + mark[i] * 0.22 + lit[i] * 0.55 + fly[i] + Math.min(0.7, disp * 0.32 + sp / 1100);
+      let b = base * (1 - 0.32 * z) + scar[i] * 0.16 + mark[i] * 0.22 + lit[i] * 0.55 + hb[i] * 0.6 + fly[i] + Math.min(0.7, disp * 0.32 + sp / 1100);
       let r = (1 + Math.min(0.6, disp * 0.14 + sp / 4500)) * (1 - 0.3 * z) + fly[i] * 0.6 + mark[i] * 0.15;
       if (gm[i]) { b *= Math.min(2.2, gsc[i]); r *= Math.min(1.8, Math.sqrt(gsc[i])); }
       else b *= galDim;
@@ -816,12 +831,12 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       let tx = ux * SHUTTER, ty = uy * SHUTTER;
       const L = Math.sqrt(tx * tx + ty * ty);
       if (L > 90) { tx *= 90 / L; ty *= 90 / L; }
-      G[o] = x; G[o + 1] = y; G[o + 2] = x - tx; G[o + 3] = y - ty; G[o + 4] = b; G[o + 5] = r;
+      G[o] = x; G[o + 1] = y; G[o + 2] = x - tx; G[o + 3] = y - ty; G[o + 4] = b; G[o + 5] = r; o += 6;
     }
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, iBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, G);
-    IA.drawArraysInstancedANGLE(gl.TRIANGLES, 0, 6, N);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, G.subarray(0, o));
+    IA.drawArraysInstancedANGLE(gl.TRIANGLES, 0, 6, o / 6);
   }
 
   // ================= loop =================
