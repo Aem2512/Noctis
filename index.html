@@ -75,7 +75,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= field =================
   let W, H, DPR, S, cols, rows, N, cx, cy, ox0, oy0;
-  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, hb, gm, G;
+  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, dg, hb, gg, gsel, gm, G;
   let FC, GW, GH, fu, fv, fu2, fv2;
   const MG = 0.55, LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'noctis.v1';
 
@@ -91,7 +91,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     ox0 = (W - (cols - 1) * S) / 2; oy0 = (H - (rows - 1) * S) / 2;
     const F = function () { return new Float32Array(N); };
     hx = F(); hy = F(); px = F(); py = F(); vx = F(); vy = F(); ms = F(); dz = F();
-    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F(); hb = F();
+    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F(); dg = F(); hb = F(); gg = F(); gsel = F(); gsel.fill(-1);
     gm = new Uint8Array(N);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const k = j * cols + i;
@@ -298,9 +298,13 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= touch =================
   const P = new Map();
-  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0, d0 = 0, zoom = 1, zoomT = 1, zx = 0, zy = 0, zxe = 0, zye = 0, zStep = 10;
+  let idle = 0, twoT = 0, pairA = 0, omM = 0, spin = 1, rotAcc = 0, d0 = 0, zoom = 1, zoomT = 1, zx = 0, zy = 0, zxe = 0, zye = 0, zStep = 10, zL0 = 0, zBite = true;
+  const ZB = 0.09, ZK = 0.8;   // bite width (log zoom) and how strongly it holds
+  function zMap(L) { return L - ZK * ZB * Math.tanh(L / ZB); }
+  function zInv(y) { let L = y; for (let q = 0; q < 8; q++) { const t = Math.tanh(L / ZB); L -= (L - ZK * ZB * t - y) / (1 - ZK * (1 - t * t)); } return L; }
   let T3 = { on: false, t: 0, stage: 0 }, block2 = false, lastTap = null, calmT = 0, handWas = false;
   const rings = [];
+  let nextMode = Math.random() < 0.5 ? 'gal' : 'beat';
   function ring(x, y, a, sp, w, dec, fd, lt) { if (rings.length > 11) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec, fd: fd || 1e9, lt: lt || 0 }); }
 
   cv.addEventListener('pointerdown', function (e) {
@@ -308,10 +312,11 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const n = performance.now(), w = Math.max(e.width || 0, e.height || 0), palm = w >= 55;
     P.set(e.pointerId, {
       x: e.clientX, y: e.clientY, vx: 0, vy: 0, lt: n, mt: n, t0: n, still: 0, h: 0, acc: 0, held: false, trav: 0,
-      palm: palm, w: w, pr: 0, mode: Math.random() < 0.5 ? 'gal' : 'beat', bt: -0.35, bk: 0, pt: 0, beat: 0, done: false,
+      palm: palm, w: w, pr: 0, mode: nextMode, bt: -0.15, bk: 0, pt: 0, beat: 0, done: false,
       real: true, str: 1, rad: 0
     });
     idle = 0;
+    nextMode = Math.random() < 0.5 ? 'gal' : 'beat';
     if (palm) hap(0, 0.3);
   });
   cv.addEventListener('pointermove', function (e) {
@@ -404,7 +409,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   const GX = { on: false };
   const TC = 13;
   let flashT = 99;
-  function galStart(p) {
+  let GS = null, GK = 0;
+  function galPick(p) {
     const Rg = Math.min(W, H) * 0.45, c = [];
     for (let i = 0; i < N; i++) {
       if (fa[i] < 0.5) continue;
@@ -417,15 +423,26 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (c.length > 900) c.length = 900;
     const dist = function (i) { return Math.hypot(px[i] - p.x, py[i] - p.y); };
     c.sort(function (a, b) { return dist(a) - dist(b); });
+    for (let k = 0; k < c.length; k++) gsel[c[k]] = k / Math.max(1, c.length - 1);
+    GS = { idx: c, p: p, Rg: Rg };
+  }
+  function galUnpick() {
+    if (!GS) return;
+    for (let k = 0; k < GS.idx.length; k++) gsel[GS.idx[k]] = -1;
+    GS = null;
+  }
+  function galStart(p) {
+    if (!GS || GS.p !== p) { galUnpick(); galPick(p); }
+    const c = GS.idx, Rg = GS.Rg;
     const m = c.length, rr = [];
     for (let k = 0; k < m; k++) rr.push(Rg * Math.min(1, -Math.log(1 - Math.random() * 0.97) * 0.3));
     rr.sort(function (a, b) { return a - b; });
-    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m); GX.j = new Float32Array(m);
+    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m); GX.j = new Float32Array(m); GX.in = new Uint8Array(m);
+    GX.ex = new Float32Array(m); GX.ey = new Float32Array(m); GX.evx = new Float32Array(m); GX.evy = new Float32Array(m); GX.lf = new Float32Array(m);
     for (let k = 0; k < m; k++) {
-      const i = c[k], r = rr[k];
-      gm[i] = 1;
-      GX.a[k] = Math.atan2(py[i] - p.y, px[i] - p.x);
+      const r = rr[k];
       GX.h[k] = gauss() * (r < Rg * 0.12 ? r * 0.6 : r * 0.05 + 2);
+      GX.lf[k] = Math.pow(r / Rg, 1.2);
       GX.j[k] = 0.05 + 2.2 * Math.pow(k / m, 0.8) + Math.random() * 0.35;
     }
     Object.assign(GX, { on: true, t: 0, p: p, cx: p.x, cy: p.y, sec: 0, rot: 0, ct: 0, psi: -0.32, inc: 0, Rg: Rg, nova: false });
@@ -433,8 +450,9 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   }
   function galEnd() {
     if (!GX.on) return;
-    for (let k = 0; k < GX.idx.length; k++) { gm[GX.idx[k]] = 0; gsc[GX.idx[k]] = 1; }
+    for (let k = 0; k < GX.idx.length; k++) gm[GX.idx[k]] = 0;
     GX.on = false;
+    galUnpick();
   }
   function nova() {
     for (let k = 0; k < GX.idx.length; k++) {
@@ -450,11 +468,13 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     galEnd();
     gT = 0.6; gAmt = 0; greeted = true;
   }
-  function galStep(dt) {
+  function galStep(dt, fx, fy) {
     GX.t += dt;
     const t = GX.t, tc = t - TC, p = GX.p;
-    const fk = Math.min(1, dt * 6);
+    const fk = Math.min(1, dt * 10), pcx = GX.cx, pcy = GX.cy;
     GX.cx += (p.x - GX.cx) * fk; GX.cy += (p.y - GX.cy) * fk;
+    const mdx = GX.cx - pcx, mdy = GX.cy - pcy, tt = Math.min(t, TC);
+    const Ks = 16 * Math.pow(1.33, tt), Cs = 0.7 * Math.sqrt(Ks), loose = 1 / (1 + 0.3 * tt), emax = GX.Rg * 0.7;
     let Om = 0.55 * Math.pow(1.2, Math.min(t, TC)) * (0.45 + 0.55 * ease(t / 3)), shrink = 1, flat = 0, boost = 0;
     if (tc > 0) {
       if (tc < 1.6) { const k = ease(tc / 1.6); shrink = Math.pow(1 - k, 1.5); Om *= 1 + 4 * k; flat = k; boost = k * 0.9; }
@@ -468,12 +488,24 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const c0 = GX.Rg * 0.18, Fp = 700;
     for (let k = 0; k < GX.idx.length; k++) {
       const i = GX.idx[k], r0 = GX.r[k];
+      if (t < GX.j[k]) continue;
+      if (!GX.in[k]) {
+        GX.in[k] = 1; gm[i] = 1;
+        const ex = px[i] - GX.cx, ey = py[i] - GX.cy, cq = Math.cos(GX.psi), sq = Math.sin(GX.psi);
+        GX.a[k] = Math.atan2((-ex * sq + ey * cq) / Math.max(0.35, Math.cos(GX.inc)), ex * cq + ey * sq);
+      }
       GX.a[k] += Om * (0.55 + 1.6 * c0 / (r0 + c0)) * dt;
       const r = r0 * shrink + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
       const X = r * Math.cos(a), Z = r * Math.sin(a), Y = GX.h[k] * shrink;
       const sy = Z * ci - Y * si, dep = Z * si + Y * ci, sc = Fp / (Fp + dep);
       const ox = X * sc, oy = sy * sc;
-      const tx = GX.cx + ox * cp - oy * sp, ty = GX.cy + ox * sp + oy * cp;
+      const L = Math.min(1.6, GX.lf[k] * loose * 1.8);
+      let ex = GX.ex[k] - mdx * L, ey = GX.ey[k] - mdy * L;
+      const evx = GX.evx[k] + (-Ks * ex - Cs * GX.evx[k] + fx * L * 0.5) * dt, evy = GX.evy[k] + (-Ks * ey - Cs * GX.evy[k] + fy * L * 0.5) * dt;
+      ex += evx * dt; ey += evy * dt;
+      const el = Math.sqrt(ex * ex + ey * ey); if (el > emax) { ex *= emax / el; ey *= emax / el; }
+      GX.ex[k] = ex; GX.ey[k] = ey; GX.evx[k] = evx; GX.evy[k] = evy;
+      const tx = GX.cx + ox * cp - oy * sp + ex * shrink, ty = GX.cy + ox * sp + oy * cp + ey * shrink;
       const w = ease((t - GX.j[k]) / 1.8), grab = Math.min(1, dt * (0.5 + 26 * w * w));
       const nx = px[i] + (tx - px[i]) * grab, ny = py[i] + (ty - py[i]) * grab;
       vx[i] = (nx - px[i]) / dt; vy[i] = (ny - py[i]) / dt;
@@ -520,7 +552,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (idle > 10 && driftT <= 0 && drifters.length < 2 && deep < 0.5) {
       const i = visDot();
       if (i >= 0 && !gm[i]) drifters.push({
-        i: i, t: 0, dur: 14 + Math.random() * 10, A: S * (2.5 + Math.random() * 3),
+        i: i, t: 0, k: 1, dur: 14 + Math.random() * 10, A: S * (2.5 + Math.random() * 3),
         f1: 0.15 + Math.random() * 0.25, f2: 0.15 + Math.random() * 0.25, p1: Math.random() * 6.28, p2: Math.random() * 6.28,
         vp: { x: 0, y: 0, h: 0, str: 0.35, rad: S * 1.8, real: false, beat: 0 }
       });
@@ -529,13 +561,13 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     for (let q = drifters.length - 1; q >= 0; q--) {
       const d = drifters[q];
       d.t += dt;
-      const e = Math.min(ease(d.t / 3), 1 - ease((d.t - d.dur + 3) / 3)) * (idle > 0 ? 1 : 0);
-      if (idle === 0) d.t = Math.max(d.t, d.dur - 1);
+      d.k += ((idle > 0 ? 1 : 0) - d.k) * Math.min(1, dt * 1.6);   // a touch fades it out instead of snapping it home
+      const e = Math.min(ease(d.t / 3), 1 - ease((d.t - d.dur + 3) / 3)) * d.k;
       offX[d.i] = e * d.A * (Math.sin(d.f1 * d.t + d.p1) - Math.sin(d.p1) + 0.5 * Math.sin(d.f2 * 1.7 * d.t + d.p2) - 0.5 * Math.sin(d.p2));
       offY[d.i] = e * d.A * (Math.sin(d.f2 * d.t + d.p2) - Math.sin(d.p2) + 0.5 * Math.cos(d.f1 * 1.3 * d.t + d.p1) - 0.5 * Math.cos(d.p1));
-      fly[d.i] = Math.max(fly[d.i], e * 0.3);
+      dg[d.i] = e * 0.3;
       d.vp.x = px[d.i]; d.vp.y = py[d.i]; d.vp.str = 0.35 * e;
-      if (d.t > d.dur) { offX[d.i] = offY[d.i] = 0; fly[d.i] = 0; drifters.splice(q, 1); }
+      if (d.t > d.dur || (idle === 0 && d.k < 0.01)) { offX[d.i] = offY[d.i] = 0; dg[d.i] = 0; drifters.splice(q, 1); }
     }
     // raindrops
     if (idle > 20 && T > nextRain && deep < 0.5) {
@@ -636,14 +668,16 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
     // fingers
     const now = performance.now();
+    GK = GX.on ? 1 : 0;
     for (let q = 0; q < n; q++) {
       const p = rp[q];
-      p.rad = S * 4.6; p.str = 1;
+      p.rad = S * 4.6 * (1 + 0.45 * (p.mv || 0)); p.str = 1;
       if (now - p.mt > 40) { const d = Math.exp(-dt * 14); p.vx *= d; p.vy *= d; }
       const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      p.mv = (p.mv || 0) + (clamp((sp - 60) / 300, 0, 1) * (1 - p.h) - (p.mv || 0)) * Math.min(1, dt * 8);
       if (sp < 45) p.still += dt; else p.still = Math.max(0, p.still - dt * 4);
       const ht = (n === 1 && p.still > 0.45 && !GX.on && !p.done) ? 1 : 0;
-      p.h += (ht - p.h) * Math.min(1, dt * (ht ? 1.1 : 3.5));
+      p.h += (ht - p.h) * Math.min(1, dt * (ht ? 1.7 : GX.on ? 0.7 : 3.5));
       if (n === 1 && p.h > 0.93 && !p.held) { p.held = true; hap(0, 0.45); }
       if (p.h < 0.5) p.held = false;
       // hold modes, chosen at random per touch: heartbeat or galaxy
@@ -664,25 +698,34 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       }
       p.beat += (p.bk - p.beat) * Math.min(1, dt * 35);
       // galaxy build-up: a slow swirl that grows around the finger before it forms
-      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 0.7) {
-        const k = ease((p.still - 0.7) / 2.1);
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done) {
+        if (p.still > 0.3 && !GS) galPick(p);
+        else if (p.still < 0.15 && GS) galUnpick();
+        if (GS) GK = Math.max(GK, ease((p.still - 0.3) / 1.7));
+      }
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 0.5) {
+        const k = ease((p.still - 0.5) / 1.5);
         swirl(p.x, p.y, S * (4 + 6 * k), 0.3 + 1.5 * k, Math.min(1, dt * 4 * k));
         p.pt += dt;
         if (p.pt > 0.5 - 0.32 * k) { p.pt = 0; hap(0, 0.06 + 0.2 * k, true); }
       }
-      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 2.8) galStart(p);
+      if (p.mode === 'gal' && n === 1 && !GX.on && !p.done && p.still > 2.0) galStart(p);
       if (sp > 30) splat(p.x, p.y, p.vx * 0.7, p.vy * 0.7, S * 3.2, Math.min(1, dt * 30));
       const step = S * 1.5;
       if (p.acc >= step) { p.acc %= step; if (sp > 60 && !GX.on) hap(0, 0.12 + Math.min(0.45, sp / 2600)); }
       if (day) { day.sx += p.x / W * dt; day.sy += p.y / H * dt; day.n += dt; }
     }
     if (GX.on && n !== 1) galEnd();
+    if (GS && !GX.on && (n !== 1 || GS.p !== rp[0] || GS.p.mode !== 'gal' || GS.p.done)) galUnpick();
 
     // two fingers: whirlpool + pinch
     if (n === 2 && !block2) {
       const a = rp[0], c = rp[1];
       const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2, dd = Math.hypot(c.x - a.x, c.y - a.y), an = Math.atan2(c.y - a.y, c.x - a.x);
-      if (twoT === 0) { pairA = an; omM = 0; d0 = Math.max(dd, 1); }
+      if (twoT === 0) {
+        pairA = an; omM = 0; d0 = Math.max(dd, 1); zL0 = zInv(Math.log(zoomT));
+        if (Math.abs(zoom - 1) < 0.03) { zx = mx; zy = my; }
+      }
       let da = an - pairA; if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
       pairA = an; twoT += dt;
       omM += (da / dt - omM) * Math.min(1, dt * 10);
@@ -691,14 +734,23 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       swirl(mx, my, dd * 0.5 + S * 4, om, Math.min(1, dt * 6));
       rotAcc += Math.abs(om) * dt;
       if (rotAcc > 0.5) { rotAcc = 0; hap(0, 0.16); }
-      zoomT = clamp(dd / d0, 0.55, 2); zx = mx; zy = my;
-    } else { twoT = 0; zoomT = 1; }
-    zoom += (zoomT - zoom) * Math.min(1, dt * (zoomT !== 1 ? 8 : 2.5));
+      const zl = clamp(zMap(zL0 + Math.log(dd / d0)), -0.598, 0.693);
+      zoomT = Math.exp(zl);
+      const ib = Math.abs(zl) < 0.012;
+      if (ib && !zBite) hap(0, 0.4, true);
+      zBite = ib;
+    } else {
+      if (twoT > 0 && Math.abs(Math.log(zoomT)) < 0.045) zoomT = 1;   // let go near the default: it settles home
+      twoT = 0;
+    }
+    zoom += (zoomT - zoom) * Math.min(1, dt * (twoT > 0 ? 10 : 4));
+    let tzx = zx, tzy = zy;
     if (zoom < 1) {   // keep the zoom-out centre where the field beyond the screen still covers every edge
       const lim = MG / (1 / zoom - 1);
-      if (lim < 0.5) { zxe = cx; zye = cy; }
-      else { const l = Math.min(1, lim); zxe = clamp(zx, W * (1 - l), W * l); zye = clamp(zy, H * (1 - l), H * l); }
-    } else { zxe = zx; zye = zy; }
+      if (lim < 0.5) { tzx = cx; tzy = cy; }
+      else { const l = Math.min(1, lim); tzx = clamp(zx, W * (1 - l), W * l); tzy = clamp(zy, H * (1 - l), H * l); }
+    }
+    const zr = Math.min(1, dt * 6); zxe += (tzx - zxe) * zr; zye += (tzy - zye) * zr;
     const zs = Math.round(zoom * 10);
     if (zs !== zStep) { zStep = zs; if (n === 2) hap(0, 0.15); }
 
@@ -717,7 +769,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (focus) { prog = (Date.now() - focus.t0) / 1000 / focus.dur; if (prog >= 1) { endFocus(true); prog = 0; } }
 
     // galaxy
-    if (GX.on) galStep(dt);
+    if (GX.on) galStep(dt, gex, gey);
     let gd = 1;
     if (GX.on) { const tc = GX.t - TC; gd = tc > 1.6 ? 0.22 : 1 - 0.35 * ease(GX.t / 3.5); }
     galDim += (gd - galDim) * Math.min(1, dt * 5);
@@ -736,7 +788,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     // dots
     const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
     const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), hbD = Math.exp(-dt / 0.16), zm = zoom;
-    const dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
+    const ggUp = Math.min(1, dt * 2.5), ggDn = Math.min(1, dt * 1.1), gsR = Math.min(1, dt * 2.5), dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
     for (let i = 0; i < N; i++) {
       lit[i] *= litD; hb[i] *= hbD;
       // palm darkness
@@ -748,7 +800,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       }
       dk[i] += (tk - dk[i]) * (tk < dk[i] ? dkDown : dkUp);
       fa[i] += ((focus ? (fr[i] > prog ? 1 : 0) : 1) - fa[i]) * faR;
+      const gj = gsel[i], gt = gj >= 0 ? ease(clamp((GK - gj * 0.55) / 0.45, 0, 1)) : 0;
+      gg[i] += (gt - gg[i]) * (gt > gg[i] ? ggUp : ggDn);
       if (gm[i]) continue;
+      if (gsc[i] !== 1) gsc[i] += (1 - gsc[i]) * gsR;
 
       const hX = zxe + (hx[i] - zxe) * zm, hY = zye + (hy[i] - zye) * zm;
       const bx = cx + (hX - cx) * bs, by = cy + (hY - cy) * bs;
@@ -776,10 +831,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         }
         const R = p.rad, dx = x - p.x, dy = y - p.y, d2 = dx * dx + dy * dy;
         if (d2 < R * R) {
-          const d = Math.sqrt(d2) + 0.01, f = 1 - d / R, rep = (1 - p.h) * p.str * (1 - 0.45 * z);
+          const d = Math.sqrt(d2) + 0.01, f = 1 - d / R, mv = p.mv || 0, rep = (1 - p.h) * p.str * (1 - 0.45 * z) * (1 - mv);
           if (rep > 0.01) { const a = f * f * PF * rep / d; ax += dx * a; ay += dy * a; }
+          if (mv > 0.01) { const c = f * f * 18 * mv, g = f * 28 * mv; ax += (p.vx - vx[i]) * c - dx * g; ay += (p.vy - vy[i]) * c - dy * g; }
           if (p.real) {
-            const sc = scar[i] + dt * 0.35 * f; scar[i] = sc > 1 ? 1 : sc;
             const sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy), slow = clamp(1 - sp / 700, 0, 1) * (1 - p.h);
             const l = slow * f * 1.4; if (l > lit[i]) lit[i] = l > 1 ? 1 : l;
           }
@@ -822,11 +877,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       if (x < -110 || x > W + 110 || y < -110 || y > H + 110) continue;
       const hX = zxe + (hx[i] - zxe) * zoom, hY = zye + (hy[i] - zye) * zoom;
       const dx = x - (cx + (hX - cx) * bs) - offX[i], dy = y - (cy + (hY - cy) * bs) - offY[i];
-      const disp = gm[i] ? 0.6 : Math.sqrt(dx * dx + dy * dy) / S, sp = Math.sqrt(ux * ux + uy * uy);
-      let b = base * (1 - 0.32 * z) + scar[i] * 0.16 + mark[i] * 0.22 + lit[i] * 0.55 + hb[i] * 0.6 + fly[i] + Math.min(0.7, disp * 0.32 + sp / 1100);
-      let r = (1 + Math.min(0.6, disp * 0.14 + sp / 4500)) * (1 - 0.3 * z) + fly[i] * 0.6 + mark[i] * 0.15;
-      if (gm[i]) { b *= Math.min(2.2, gsc[i]); r *= Math.min(1.8, Math.sqrt(gsc[i])); }
-      else b *= galDim;
+      const disp = Math.min(gm[i] ? 0.6 : 99, Math.sqrt(dx * dx + dy * dy) / S), sp = Math.sqrt(ux * ux + uy * uy);
+      let b = base * (1 - 0.32 * z) + gg[i] * 0.5 + mark[i] * 0.22 + lit[i] * 0.55 + hb[i] * 0.6 + fly[i] + dg[i] + Math.min(0.7, disp * 0.32 + sp / 1100);
+      let r = (1 + Math.min(0.6, disp * 0.14 + sp / 4500)) * (1 - 0.3 * z) + (fly[i] + dg[i]) * 0.6 + mark[i] * 0.15 + gg[i] * 0.3;
+      b *= Math.min(2.2, gsc[i]) * (gm[i] ? 1 : galDim); r *= Math.min(1.8, Math.sqrt(gsc[i]));
       b *= glob * dk[i] * fa[i];
       let tx = ux * SHUTTER, ty = uy * SHUTTER;
       const L = Math.sqrt(tx * tx + ty * ty);
