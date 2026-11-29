@@ -58,6 +58,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= haptics (Android bridge; silent elsewhere) =================
   const NV = window.Native || null;
+  const WALL = location.hash === '#wall';   // running as the live wallpaper: closest zoom, no pinch zoom, no haptics
   let lastHap = 0;
   function hap(kind, s, force) {
     if (!NV) return;
@@ -108,6 +109,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     fu = new Float32Array(GW * GH); fv = new Float32Array(GW * GH);
     fu2 = new Float32Array(GW * GH); fv2 = new Float32Array(GW * GH);
     layout = 0; morph = null;
+    if (WALL) { zoom = zoomT = 2; zx = zxe = cx; zy = zye = cy; }
   }
 
   // ================= fluid: a coarse velocity grid that carries the gaps =================
@@ -285,7 +287,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   let gT = 99, GD = 3.8, gAmt = 0, greeted = true, fadeT = 0;
   function awayAmount(sec) { return clamp(Math.log10(1 + sec / 20) / 2.6, 0, 1); }
   function scatter(amt) {
-    fadeT = 0;
+    if (!WALL || amt > 0.1) fadeT = 0;   // the wallpaper only fades in again after a longer absence
     if (amt < 0.04) return;
     const R = Math.max(W, H) * 0.6 * amt;
     for (let i = 0; i < N; i++) {
@@ -985,13 +987,15 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       swirl(mx, my, dd * 0.5 + S * 4, om, Math.min(1, dt * 6));
       rotAcc += Math.abs(om) * dt;
       if (rotAcc > 0.5) { rotAcc = 0; hap(0, 0.16); }
-      const zl = clamp(zMap(zL0 + Math.log(dd / d0)), -0.598, 0.693);
-      zoomT = Math.exp(zl);
-      const ib = Math.abs(zl) < 0.012;
-      if (ib && !zBite) hap(0, 0.4, true);
-      zBite = ib;
+      if (!WALL) {
+        const zl = clamp(zMap(zL0 + Math.log(dd / d0)), -0.598, 0.693);
+        zoomT = Math.exp(zl);
+        const ib = Math.abs(zl) < 0.012;
+        if (ib && !zBite) hap(0, 0.4, true);
+        zBite = ib;
+      }
     } else {
-      if (twoT > 0 && Math.abs(Math.log(zoomT)) < 0.045) zoomT = 1;   // let go near the default: it settles home
+      if (!WALL && twoT > 0 && Math.abs(Math.log(zoomT)) < 0.045) zoomT = 1;   // let go near the default: it settles home
       twoT = 0;
     }
     zoom += (zoomT - zoom) * Math.min(1, dt * (twoT > 0 ? 10 : 4));
