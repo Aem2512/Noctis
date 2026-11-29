@@ -444,8 +444,9 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const m = c.length, rr = [];
     for (let k = 0; k < m; k++) rr.push(Rg * Math.min(1, -Math.log(1 - Math.random() * 0.97) * 0.3));
     rr.sort(function (a, b) { return a - b; });
-    GX.idx = Int32Array.from(c); GX.r = Float32Array.from(rr); GX.a = new Float32Array(m); GX.h = new Float32Array(m); GX.j = new Float32Array(m); GX.in = new Uint8Array(m);
-    GX.ex = new Float32Array(m); GX.ey = new Float32Array(m); GX.evx = new Float32Array(m); GX.evy = new Float32Array(m); GX.lf = new Float32Array(m);
+    const cap = Math.min(N, m + 3000), F = function () { return new Float32Array(cap); };   // room for the dots it swallows later
+    GX.idx = new Int32Array(cap); GX.idx.set(c); GX.r = F(); GX.r.set(rr); GX.a = F(); GX.h = F(); GX.j = F(); GX.in = new Uint8Array(cap); GX.cr = F();
+    GX.ex = F(); GX.ey = F(); GX.evx = F(); GX.evy = F(); GX.lf = F(); GX.n = m; GX.cap = cap; GX.acc = 0;
     for (let k = 0; k < m; k++) {
       const r = rr[k];
       GX.h[k] = gauss() * (r < Rg * 0.12 ? r * 0.6 : r * 0.05 + 2);
@@ -457,12 +458,12 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   }
   function galEnd() {
     if (!GX.on) return;
-    for (let k = 0; k < GX.idx.length; k++) if (gm[GX.idx[k]] === 1) gm[GX.idx[k]] = 0;
+    for (let k = 0; k < GX.n; k++) { const i = GX.idx[k]; if (gm[i] === 1) gm[i] = 0; gsel[i] = -1; }
     GX.on = false;
     galUnpick();
   }
   function nova() {
-    for (let k = 0; k < GX.idx.length; k++) {
+    for (let k = 0; k < GX.n; k++) {
       const i = GX.idx[k], th = Math.random() * 6.2832, u = Math.random() * 2 - 1;
       const s = (500 + 2300 * Math.random() * Math.random()) * Math.sqrt(1 - u * u);
       px[i] = GX.cx + (Math.random() - 0.5) * 3; py[i] = GX.cy + (Math.random() - 0.5) * 3;
@@ -493,16 +494,33 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const inc = GX.inc + (1.5708 - GX.inc) * flat;
     const ci = Math.cos(inc), si = Math.sin(inc), cp = Math.cos(GX.psi), sp = Math.sin(GX.psi);
     const c0 = GX.Rg * 0.18, Fp = 700;
-    for (let k = 0; k < GX.idx.length; k++) {
+    // black hole: the faster it spins, the more dots it pulls in from the whole screen
+    if (tc < 0) {
+      GX.acc = Math.min(60, GX.acc + 25 * Math.pow(Om, 1.5) * dt);
+      for (let tries = 0; GX.acc >= 1 && GX.n < GX.cap && tries < 300; tries++) {
+        const i = Math.floor(Math.random() * N);
+        if (gm[i] || fa[i] < 0.5 || px[i] < 0 || px[i] > W || py[i] < 0 || py[i] > H) continue;
+        if (Math.random() > 1.6 / (1 + Math.hypot(px[i] - GX.cx, py[i] - GX.cy) / GX.Rg)) continue;
+        GX.acc -= 1;
+        const k = GX.n++, r = GX.Rg * Math.min(1, -Math.log(1 - Math.random() * 0.97) * 0.34);
+        GX.idx[k] = i; GX.r[k] = r; GX.h[k] = gauss() * (r * 0.05 + 2); GX.lf[k] = Math.pow(r / GX.Rg, 1.2); GX.j[k] = t;
+        GX.in[k] = 0; GX.ex[k] = GX.ey[k] = GX.evx[k] = GX.evy[k] = 0; gsel[i] = 1;
+      }
+    }
+    const pull = Math.min(1, dt * (0.35 + 0.12 * Om));
+    for (let k = 0; k < GX.n; k++) {
       const i = GX.idx[k], r0 = GX.r[k];
       if (t < GX.j[k]) continue;
       if (!GX.in[k]) {
         GX.in[k] = 1; gm[i] = 1;
         const ex = px[i] - GX.cx, ey = py[i] - GX.cy, cq = Math.cos(GX.psi), sq = Math.sin(GX.psi);
-        GX.a[k] = Math.atan2((-ex * sq + ey * cq) / Math.max(0.35, Math.cos(GX.inc)), ex * cq + ey * sq);
+        const u = ex * cq + ey * sq, v = (-ex * sq + ey * cq) / Math.max(0.35, Math.cos(GX.inc));
+        GX.a[k] = Math.atan2(v, u); GX.cr[k] = Math.min(GX.Rg * 2.5, Math.hypot(u, v));
       }
-      GX.a[k] += Om * (0.55 + 1.6 * c0 / (r0 + c0)) * dt;
-      const r = r0 * shrink + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
+      GX.cr[k] += (r0 - GX.cr[k]) * pull;
+      const cr = GX.cr[k];
+      GX.a[k] += Om * (0.55 + 1.6 * c0 / (cr + c0)) * dt;
+      const r = cr * shrink + (shrink < 0.02 ? Math.random() * 1.5 : 0), a = GX.a[k];
       const X = r * Math.cos(a), Z = r * Math.sin(a), Y = GX.h[k] * shrink;
       const sy = Z * ci - Y * si, dep = Z * si + Y * ci, sc = Fp / (Fp + dep);
       const ox = X * sc, oy = sy * sc;
