@@ -416,7 +416,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   // ================= long hold: a 3D galaxy around the finger that spins faster every second, then Singularity -> Nova =================
   const GX = { on: false };
   const TC = 15, OMX = 22;   // spin-up time before the collapse, and the top spin speed (rad/s)
-  let flashT = 99;
+  let flashT = 99, bounceT = 0;
+  const BOUNCE = 4;
   let GS = null, GK = 0;
   function galPick(p) {
     const Rg = Math.min(W, H) * 0.45, c = [];
@@ -472,17 +473,25 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   }
   function nova() {
     for (let k = 0; k < GX.n; k++) {
-      const i = GX.idx[k], th = Math.random() * 6.2832, u = Math.random() * 2 - 1;
-      const s = (500 + 2300 * Math.random() * Math.random()) * Math.sqrt(1 - u * u);
+      // each dot is thrown out toward its own place, fast enough to shoot past it and swing back
+      const i = GX.idx[k], hX = zxe + (hx[i] - zxe) * zoom - GX.cx, hY = zye + (hy[i] - zye) * zoom - GX.cy;
+      const d = Math.sqrt(hX * hX + hY * hY) + 1, s = (8 * d + 250) * (0.85 + 0.3 * Math.random()), th = Math.atan2(hY, hX) + (Math.random() - 0.5) * 0.15;
       px[i] = GX.cx + (Math.random() - 0.5) * 3; py[i] = GX.cy + (Math.random() - 0.5) * 3;
       vx[i] = Math.cos(th) * s; vy[i] = Math.sin(th) * s;
     }
     ring(GX.cx, GX.cy, 1.4, 950, S * 3, 1.1);
     flashT = 0;
     hap(1, 1, true); hapLater(1, 0.7, 110); hapLater(0, 0.4, 260);
+    // the blast reaches every dot: all of them swoosh outward, then bounce back and forth into place
+    const far = Math.max(W, H) * 0.9;
+    for (let i = 0; i < N; i++) {
+      if (gm[i]) continue;
+      const dx = px[i] - GX.cx, dy = py[i] - GX.cy, d = Math.sqrt(dx * dx + dy * dy) + 1, s = 1500 * Math.exp(-d / far);
+      vx[i] += dx / d * s; vy[i] += dy / d * s;
+    }
+    bounceT = BOUNCE;
     GX.p.done = true;
     galEnd();
-    gT = 0.6; gAmt = 0; greeted = true;
   }
   function galStep(dt, fx, fy) {
     GX.t += dt;
@@ -1069,7 +1078,9 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     fluidStep(dt, calm);
 
     // dots
-    const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
+    if (bounceT > 0) bounceT -= dt;
+    const bnc = bounceT > 0 ? 0.3 + 0.7 * ease(1 - bounceT / BOUNCE) : 1;   // springy (less damping) while it settles after the blast
+    const EO = S * 9, K0 = 62 * gk, D = (7.5 + calm) * bnc, PF = 9500, LR = S * 11, LR2 = LR * LR;
     const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), hbD = Math.exp(-dt / 0.16), zm = zoom;
     const ggUp = Math.min(1, dt * 2.5), ggDn = Math.min(1, dt * 1.1), gsR = Math.min(1, dt * 2.5), dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
     for (let i = 0; i < N; i++) {
