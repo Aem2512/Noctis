@@ -45,8 +45,12 @@ jobs:
         run: |
           V=$(grep -m1 "versionName" android/app/build.gradle | sed "s/.*'\(.*\)'.*/\1/")
           cp android/app/build/outputs/apk/release/app-release.apk "Noctis-$V.apk"
+          # release notes: this version's section of CHANGELOG.md (falls back to the commit title)
+          awk -v v="$V" '$0 == "## " v {f=1; next} /^## /{f=0} f' CHANGELOG.md | sed '/^$/d' > notes.md
+          [ -s notes.md ] || git log -1 --pretty=%s > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then
             gh release upload "v$V" "Noctis-$V.apk" --clobber
+            gh release edit "v$V" --notes-file notes.md
           else
-            gh release create "v$V" "Noctis-$V.apk" --title "Noctis $V" --notes "Noctis $V"
+            gh release create "v$V" "Noctis-$V.apk" --title "Noctis $V" --notes-file notes.md
           fi

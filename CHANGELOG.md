@@ -1,0 +1,48 @@
+# Noctis changes
+
+## 1.2.4
+- Heartbeat now starts at 78 bpm and slows to a relaxed 55 bpm over about 2.5 minutes, so your pulse can follow it.
+
+## 1.2.3
+- Drawn shapes trimmed to five: circle → sphere, triangle → pyramid, square → cube, heart → heart, figure eight → donut.
+
+## 1.2.2
+- The Nova blast now reaches every dot: they swoosh outward and bounce back and forth before settling.
+
+## 1.2.1
+- Galaxy spins for 15 s and shrinks steadily as it speeds up.
+- Nine idle patterns (was three), shown in a shuffled order.
+
+## 1.2.0
+- New: live wallpaper for the home and lock screen. Long-press the app icon → Set as wallpaper.
+- Wallpaper uses the closest zoom, follows touch and motion, has no haptics, and runs at the system refresh rate.
+
+## 1.1.5
+- More drawn shapes become 3D dot shapes.
+- Galaxy swallows on-screen dots nearest first, and spins up longer and faster.
+
+## 1.1.4
+- Galaxy acts like a black hole, pulling in more dots the faster it spins.
+
+## 1.1.3
+- New: draw a circle, triangle or square to build a sphere, pyramid or cube from dots. Draw another shape to morph into it.
+
+## 1.1.2
+- Zoom stays where you leave it, with a soft catch at the default size.
+- Galaxy's outer dots trail your finger and the phone's motion, and get stiffer as it spins.
+- Hold actions start after 2 s. Galaxy dots glow in slowly.
+- Dots follow a sliding finger. Heat trails removed.
+
+## 1.1.1
+- Galaxy builds up slowly and gathers dots in a circle.
+- Dots extend past the screen edges, so zooming out never shows empty space.
+- Realistic four-sound heartbeat haptic, with pulse waves.
+- Idle "ghost finger" removed.
+
+## 1.1.0
+- Renamed to Noctis.
+- Long hold: a 3D galaxy with Singularity and Nova, or a heartbeat (chosen at random).
+- Motion blur, new gestures, idle life, sleep, shapes, daily marks, focus timer, accelerometer and gyro.
+
+## 1.0.0
+- First version (Void): a dot field with fluid gaps, and haptics.
