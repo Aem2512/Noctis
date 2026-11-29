@@ -1,5 +1,11 @@
 # Noctis changes
 
+## 1.2.5
+- Galaxy starts under your finger, then rises above it so your finger no longer hides the spin.
+- After the Nova, a circular shock wave carries every dot outward fast, slowing until each one settles in its place. No more bouncing.
+- New idle pattern: sea-shore waves rolling up from the bottom.
+- Live wallpaper: a single tap sends a sea wave across the screen (double tap still sends a pulse ring).
+
 ## 1.2.4
 - Heartbeat now starts at 78 bpm and slows to a relaxed 55 bpm over about 2.5 minutes, so your pulse can follow it.
 

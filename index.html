@@ -76,7 +76,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
   // ================= field =================
   let W, H, DPR, S, cols, rows, N, cx, cy, ox0, oy0;
-  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, dg, hb, gg, gsel, gm, G;
+  let hx, hy, px, py, vx, vy, ms, dz, scar, lit, mark, dk, fa, fr, offX, offY, gsc, fly, dg, hb, gg, gsel, rk, gm, G;
   let FC, GW, GH, fu, fv, fu2, fv2;
   const MG = 0.55, LN2 = Math.LN2, HALF_LIFE = 6 * 3600, KEY = 'noctis.v1';
 
@@ -92,7 +92,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     ox0 = (W - (cols - 1) * S) / 2; oy0 = (H - (rows - 1) * S) / 2;
     const F = function () { return new Float32Array(N); };
     hx = F(); hy = F(); px = F(); py = F(); vx = F(); vy = F(); ms = F(); dz = F();
-    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F(); dg = F(); hb = F(); gg = F(); gsel = F(); gsel.fill(-1);
+    scar = F(); lit = F(); mark = F(); dk = F(); fa = F(); fr = F(); offX = F(); offY = F(); gsc = F(); fly = F(); dg = F(); hb = F(); gg = F(); gsel = F(); gsel.fill(-1); rk = new Uint8Array(N);
     gm = new Uint8Array(N);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const k = j * cols + i;
@@ -305,7 +305,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   function zMap(L) { return L - ZK * ZB * Math.tanh(L / ZB); }
   function zInv(y) { let L = y; for (let q = 0; q < 8; q++) { const t = Math.tanh(L / ZB); L -= (L - ZK * ZB * t - y) / (1 - ZK * (1 - t * t)); } return L; }
   let T3 = { on: false, t: 0, stage: 0 }, block2 = false, lastTap = null, calmT = 0, handWas = false;
-  const rings = [];
+  const rings = [], swashes = [];
+  let pendTap = null;
   let nextMode = Math.random() < 0.5 ? 'gal' : 'beat';
   function ring(x, y, a, sp, w, dec, fd, lt) { if (rings.length > 11) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec, fd: fd || 1e9, lt: lt || 0 }); }
 
@@ -352,8 +353,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       if (lastTap && n - lastTap.t < 340 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 50) {
         ring(p.x, p.y, 0.5, 520, S * 1.6, 1.4);
         hap(0, 0.5, true);
-        lastTap = null;
-      } else lastTap = { x: p.x, y: p.y, t: n };
+        lastTap = null; pendTap = null;
+      } else { lastTap = { x: p.x, y: p.y, t: n }; if (WALL) pendTap = { x: p.x, y: p.y, t: n }; }
     }
   }
   cv.addEventListener('pointerup', up);
@@ -416,8 +417,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   // ================= long hold: a 3D galaxy around the finger that spins faster every second, then Singularity -> Nova =================
   const GX = { on: false };
   const TC = 15, OMX = 22;   // spin-up time before the collapse, and the top spin speed (rad/s)
-  let flashT = 99, bounceT = 0;
-  const BOUNCE = 4;
+  let flashT = 99;
+  const RET = { on: false, t: 0, x: 0, y: 0, R: 1 }, RET_T = 3.4;   // after the Nova: shock wave and glide home
   let GS = null, GK = 0;
   function galPick(p) {
     const Rg = Math.min(W, H) * 0.45, c = [];
@@ -473,23 +474,16 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   }
   function nova() {
     for (let k = 0; k < GX.n; k++) {
-      // each dot is thrown out toward its own place, fast enough to shoot past it and swing back
-      const i = GX.idx[k], hX = zxe + (hx[i] - zxe) * zoom - GX.cx, hY = zye + (hy[i] - zye) * zoom - GX.cy;
-      const d = Math.sqrt(hX * hX + hY * hY) + 1, s = (8 * d + 250) * (0.85 + 0.3 * Math.random()), th = Math.atan2(hY, hX) + (Math.random() - 0.5) * 0.15;
+      const i = GX.idx[k];
       px[i] = GX.cx + (Math.random() - 0.5) * 3; py[i] = GX.cy + (Math.random() - 0.5) * 3;
-      vx[i] = Math.cos(th) * s; vy[i] = Math.sin(th) * s;
+      rk[i] = 1;   // carried out by the shock front, then settles at home
     }
-    ring(GX.cx, GX.cy, 1.4, 950, S * 3, 1.1);
+    let rmax = 0;
+    for (let k = 0; k < GX.n; k++) { const i = GX.idx[k]; rmax = Math.max(rmax, Math.hypot(zxe + (hx[i] - zxe) * zoom - GX.cx, zye + (hy[i] - zye) * zoom - GX.cy)); }
+    RET.R = rmax * 1.6 + S * 6;
     flashT = 0;
     hap(1, 1, true); hapLater(1, 0.7, 110); hapLater(0, 0.4, 260);
-    // the blast reaches every dot: all of them swoosh outward, then bounce back and forth into place
-    const far = Math.max(W, H) * 0.9;
-    for (let i = 0; i < N; i++) {
-      if (gm[i]) continue;
-      const dx = px[i] - GX.cx, dy = py[i] - GX.cy, d = Math.sqrt(dx * dx + dy * dy) + 1, s = 1500 * Math.exp(-d / far);
-      vx[i] += dx / d * s; vy[i] += dy / d * s;
-    }
-    bounceT = BOUNCE;
+    RET.on = true; RET.t = 0; RET.x = GX.cx; RET.y = GX.cy;
     GX.p.done = true;
     galEnd();
   }
@@ -497,7 +491,9 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     GX.t += dt;
     const t = GX.t, tc = t - TC, p = GX.p;
     const fk = Math.min(1, dt * 10), pcx = GX.cx, pcy = GX.cy;
-    GX.cx += (p.x - GX.cx) * fk; GX.cy += (p.y - GX.cy) * fk;
+    const lift = Math.min(W, H) * 0.34 * ease((t - 0.4) / 2.6);
+    let gy = p.y - lift; if (p.y - Math.min(W, H) * 0.34 < H * 0.2) gy = p.y + lift;   // finger near the top: show it below instead
+    GX.cx += (p.x - GX.cx) * fk; GX.cy += (gy - GX.cy) * fk;
     const mdx = GX.cx - pcx, mdy = GX.cy - pcy, tt = Math.min(t, TC);
     const Ks = 16 * Math.pow(1.33, tt), Cs = 0.7 * Math.sqrt(Ks), loose = 1 / (1 + 0.3 * tt), emax = GX.Rg * 0.7;
     const lin = 1 - 0.75 * Math.min(t, TC) / TC;   // it shrinks steadily as it speeds up
@@ -844,12 +840,16 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         const s = Math.sin(d * 0.06 - T * 1.2) * Math.exp(-d / fall);
         o[0] += ex / d * s; o[1] += ey / d * s;
       }
+    } else if (id === 9) {   // sea shore: swells roll up from the bottom, steep at the front, and wash out as they climb
+      const ph = y * 0.016 + T * 0.85 + Math.sin(x * 0.009 + T * 0.13) * 0.9;
+      const c = Math.sin(ph), crest = c > 0 ? Math.pow(c, 3) : c * 0.35, a = 0.35 + 0.65 * (y / H);
+      o[0] = Math.sin(x * 0.02 + T * 0.5) * 0.12 * a; o[1] = -crest * a * 1.05;
     } else {   // square ripples
       const m = Math.max(Math.abs(dx), Math.abs(dy)) + 1e-3, s = Math.sin(m * 0.05 - T * 0.7) * 0.8;
       o[0] = dx / m * s; o[1] = dy / m * s;
     }
   }
-  const NPAT = 9, patSeq = [];
+  const NPAT = 10, patSeq = [];
   for (let q = 0; q < NPAT; q++) patSeq.push(q);
   for (let q = NPAT - 1; q > 0; q--) { const j = Math.floor(Math.random() * (q + 1)); const t = patSeq[q]; patSeq[q] = patSeq[j]; patSeq[j] = t; }
 
@@ -1043,13 +1043,22 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     for (let q = 0; q < drifters.length; q++) vps.push(drifters[q].vp);
     const nv = vps.length;
 
+    if (pendTap && performance.now() - pendTap.t > 340) {   // no second tap came: it was a single tap
+      if (swashes.length > 3) swashes.shift();
+      swashes.push({ y: pendTap.y, t: 0, ph: Math.random() * 6.28 });
+      pendTap = null;
+    }
     for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 3) rings.splice(q, 1); }
     fluidStep(dt, calm);
 
     // dots
-    if (bounceT > 0) bounceT -= dt;
-    const bnc = bounceT > 0 ? 0.3 + 0.7 * ease(1 - bounceT / BOUNCE) : 1;   // springy (less damping) while it settles after the blast
-    const EO = S * 9, K0 = 62 * gk, D = (7.5 + calm) * bnc, PF = 9500, LR = S * 11, LR2 = LR * LR;
+    if (RET.on) { RET.t += dt; if (RET.t > RET_T) { RET.on = false; rk.fill(0); } }
+    const rT = RET.t, rFront = (RET.R || 1) * (1 - Math.exp(-rT * 0.8)), rFade = Math.exp(-rT / 1.1), rW = S * 5, rA = S * 4.5;   // the front races out, then slows
+    const kWave = 1 - Math.exp(-dt * 10);
+    // wallpaper tap: a sea wave rolls out from the tapped row
+    for (let q = swashes.length - 1; q >= 0; q--) { swashes[q].t += dt; if (swashes[q].t > 3) swashes.splice(q, 1); }
+    const nsw = swashes.length;
+    const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
     const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), hbD = Math.exp(-dt / 0.16), zm = zoom;
     const ggUp = Math.min(1, dt * 2.5), ggDn = Math.min(1, dt * 1.1), gsR = Math.min(1, dt * 2.5), dkDown = Math.min(1, dt * 6), dkUp = Math.min(1, dt * 0.6), faR = Math.min(1, dt * 0.8);
     for (let i = 0; i < N; i++) {
@@ -1080,7 +1089,24 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         if (mix > 0) { patt(nxt, bx, by, o2); o1[0] += (o2[0] - o1[0]) * mix; o1[1] += (o2[1] - o1[1]) * mix; }
         tx += o1[0] * pA; ty += o1[1] * pA;
       }
+      for (let q = 0; q < nsw; q++) {
+        const sw = swashes[q], dyw = ty - sw.y, dist = Math.abs(dyw) + Math.sin(tx * 0.014 + sw.ph) * S * 0.9;
+        const w = (dist - sw.t * 420) / (S * 3.2), e = Math.exp(-w * w) * Math.exp(-sw.t * 1.1);
+        if (e > 0.003) { ty += (dyw < 0 ? -1 : 1) * e * S * 2.2; tx += Math.sin(tx * 0.03 + sw.t * 3) * e * S * 0.4; if (e * 0.45 > hb[i]) hb[i] = e * 0.45; }
+      }
       const x = px[i], y = py[i];
+      if (RET.on) {   // no springs, no bounce: glide toward home (fast first, slower near the end) while the shock front passes
+        const ex = tx - RET.x, ey = ty - RET.y, dd = Math.sqrt(ex * ex + ey * ey) + 1e-3, w = (dd - rFront) / rW;
+        let gx2, gy2;
+        if (rk[i]) {   // ride the front until it passes home (smooth minimum of home distance and front radius)
+          const q8 = Math.pow(dd / (rFront + 1e-3), 8), rr = dd / Math.pow(1 + q8, 0.125);
+          gx2 = RET.x + ex / dd * rr; gy2 = RET.y + ey / dd * rr;
+        } else { const off = rA * Math.exp(-w * w) * rFade; gx2 = tx + ex / dd * off; gy2 = ty + ey / dd * off; }
+        const off = rA * Math.exp(-w * w) * rFade, nx = x + (gx2 - x) * kWave, ny = y + (gy2 - y) * kWave;
+        vx[i] = (nx - x) / dt; vy[i] = (ny - y) / dt; px[i] = nx; py[i] = ny;
+        if (off > S * 0.5 && off * 0.12 / S > hb[i]) hb[i] = Math.min(0.6, off * 0.12 / S);
+        continue;
+      }
       let ax = 0, ay = 0;
       for (let q = 0; q < nv; q++) {
         const p = vps[q];
