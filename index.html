@@ -1045,7 +1045,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
 
     if (pendTap && performance.now() - pendTap.t > 340) {   // no second tap came: it was a single tap
       if (swashes.length > 3) swashes.shift();
-      swashes.push({ y: pendTap.y, t: 0, ph: Math.random() * 6.28 });
+      swashes.push({ x: pendTap.x, y: pendTap.y, t: 0, ph: Math.random() * 6.28 });
       pendTap = null;
     }
     for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 3) rings.splice(q, 1); }
@@ -1055,7 +1055,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (RET.on) { RET.t += dt; if (RET.t > RET_T) { RET.on = false; rk.fill(0); } }
     const rT = RET.t, rFront = (RET.R || 1) * (1 - Math.exp(-rT * 0.8)), rFade = Math.exp(-rT / 1.1), rW = S * 5, rA = S * 4.5;   // the front races out, then slows
     const kWave = 1 - Math.exp(-dt * 10);
-    // wallpaper tap: a sea wave rolls out from the tapped row
+    // wallpaper tap: a water wave rings out from the tapped spot
     for (let q = swashes.length - 1; q >= 0; q--) { swashes[q].t += dt; if (swashes[q].t > 3) swashes.splice(q, 1); }
     const nsw = swashes.length;
     const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
@@ -1090,9 +1090,10 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
         tx += o1[0] * pA; ty += o1[1] * pA;
       }
       for (let q = 0; q < nsw; q++) {
-        const sw = swashes[q], dyw = ty - sw.y, dist = Math.abs(dyw) + Math.sin(tx * 0.014 + sw.ph) * S * 0.9;
-        const w = (dist - sw.t * 420) / (S * 3.2), e = Math.exp(-w * w) * Math.exp(-sw.t * 1.1);
-        if (e > 0.003) { ty += (dyw < 0 ? -1 : 1) * e * S * 2.2; tx += Math.sin(tx * 0.03 + sw.t * 3) * e * S * 0.4; if (e * 0.45 > hb[i]) hb[i] = e * 0.45; }
+        const sw = swashes[q], ex = tx - sw.x, ey = ty - sw.y, r = Math.sqrt(ex * ex + ey * ey) + 1e-3;
+        const dist = r + Math.sin(Math.atan2(ey, ex) * 5 + sw.ph) * S * 0.5 * Math.min(1, r / (S * 8));   // a gently uneven circle, like water
+        const w = (dist - sw.t * 420) / (S * 3.2), e = Math.exp(-w * w) * Math.exp(-sw.t * 1.1) * Math.min(1, r / (S * 2));
+        if (e > 0.003) { tx += ex / r * e * S * 2.2; ty += ey / r * e * S * 2.2; if (e * 0.45 > hb[i]) hb[i] = e * 0.45; }
       }
       const x = px[i], y = py[i];
       if (RET.on) {   // no springs, no bounce: glide toward home (fast first, slower near the end) while the shock front passes

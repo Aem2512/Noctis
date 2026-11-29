@@ -1,5 +1,8 @@
 # Noctis changes
 
+## 1.2.6
+- Live wallpaper: the single-tap wave now rings out in a circle from where you tap, like a drop in water.
+
 ## 1.2.5
 - Galaxy starts under your finger, then rises above it so your finger no longer hides the spin.
 - After the Nova, a circular shock wave carries every dot outward fast, slowing until each one settles in its place. No more bouncing.
