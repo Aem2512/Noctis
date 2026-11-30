@@ -306,7 +306,6 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   function zInv(y) { let L = y; for (let q = 0; q < 8; q++) { const t = Math.tanh(L / ZB); L -= (L - ZK * ZB * t - y) / (1 - ZK * (1 - t * t)); } return L; }
   let T3 = { on: false, t: 0, stage: 0 }, block2 = false, lastTap = null, calmT = 0, handWas = false;
   const rings = [], swashes = [];
-  let pendTap = null;
   let nextMode = Math.random() < 0.5 ? 'gal' : 'beat';
   function ring(x, y, a, sp, w, dec, fd, lt) { if (rings.length > 11) rings.shift(); rings.push({ x: x, y: y, t: 0, a: a, sp: sp, w: w, dec: dec, fd: fd || 1e9, lt: lt || 0 }); }
 
@@ -321,6 +320,12 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     P.forEach(function (o) { if (o.path && o.path.length && P.size > 1) o.path = null; });
     idle = 0;
     nextMode = Math.random() < 0.5 ? 'gal' : 'beat';
+    if (WALL && P.size === 1 && !palm && !(lastTap && n - lastTap.t < 340 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 50)) {
+      // wallpaper: the water ring starts the instant you touch (a second tap of a double tap does not add one)
+      if (swashes.length > 3) swashes.shift();
+      const sw = { x: e.clientX, y: e.clientY, t: 0, ph: Math.random() * 6.28, k: 1, kill: false };
+      swashes.push(sw); P.get(e.pointerId).sw = sw;
+    }
     if (palm) hap(0, 0.3);
   });
   cv.addEventListener('pointermove', function (e) {
@@ -331,6 +336,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     if (p.path && p.path.length < 900) { const lq = p.path[p.path.length - 1]; if (Math.hypot(p.x - lq[0], p.y - lq[1]) > 3) p.path.push([p.x, p.y, n]); }
     const m = Math.sqrt(dx * dx + dy * dy);
     p.acc += m; p.trav += m; if (m > 0.5) p.mt = n;
+    if (p.sw && p.trav > 14) { p.sw.kill = true; p.sw = null; }   // it became a swipe: let the ring fade away
     const w = Math.max(e.width || 0, e.height || 0);
     if (w > p.w) p.w = w;
     if (w >= 55 && !p.palm) { p.palm = true; hap(0, 0.3); }
@@ -353,8 +359,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       if (lastTap && n - lastTap.t < 340 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 50) {
         ring(p.x, p.y, 0.5, 520, S * 1.6, 1.4);
         hap(0, 0.5, true);
-        lastTap = null; pendTap = null;
-      } else { lastTap = { x: p.x, y: p.y, t: n }; if (WALL) pendTap = { x: p.x, y: p.y, t: n }; }
+        lastTap = null;
+      } else lastTap = { x: p.x, y: p.y, t: n };
     }
   }
   cv.addEventListener('pointerup', up);
@@ -1043,11 +1049,6 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     for (let q = 0; q < drifters.length; q++) vps.push(drifters[q].vp);
     const nv = vps.length;
 
-    if (pendTap && performance.now() - pendTap.t > 340) {   // no second tap came: it was a single tap
-      if (swashes.length > 3) swashes.shift();
-      swashes.push({ x: pendTap.x, y: pendTap.y, t: 0, ph: Math.random() * 6.28 });
-      pendTap = null;
-    }
     for (let q = rings.length - 1; q >= 0; q--) { rings[q].t += dt; if (rings[q].t > 3) rings.splice(q, 1); }
     fluidStep(dt, calm);
 
@@ -1056,7 +1057,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
     const rT = RET.t, rFront = (RET.R || 1) * (1 - Math.exp(-rT * 0.8)), rFade = Math.exp(-rT / 1.1), rW = S * 5, rA = S * 4.5;   // the front races out, then slows
     const kWave = 1 - Math.exp(-dt * 10);
     // wallpaper tap: a water wave rings out from the tapped spot
-    for (let q = swashes.length - 1; q >= 0; q--) { swashes[q].t += dt; if (swashes[q].t > 3) swashes.splice(q, 1); }
+    for (let q = swashes.length - 1; q >= 0; q--) { const sw = swashes[q]; sw.t += dt; if (sw.kill) sw.k -= dt / 0.18; if (sw.t > 3 || sw.k <= 0) swashes.splice(q, 1); }
     const nsw = swashes.length;
     const EO = S * 9, K0 = 62 * gk, D = 7.5 + calm, PF = 9500, LR = S * 11, LR2 = LR * LR;
     const nr = rings.length, np = palms.length, litD = Math.exp(-dt / 2.2), hbD = Math.exp(-dt / 0.16), zm = zoom;
@@ -1092,7 +1093,7 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
       for (let q = 0; q < nsw; q++) {
         const sw = swashes[q], ex = tx - sw.x, ey = ty - sw.y, r = Math.sqrt(ex * ex + ey * ey) + 1e-3;
         const dist = r + Math.sin(Math.atan2(ey, ex) * 5 + sw.ph) * S * 0.5 * Math.min(1, r / (S * 8));   // a gently uneven circle, like water
-        const w = (dist - sw.t * 420) / (S * 3.2), e = Math.exp(-w * w) * Math.exp(-sw.t * 1.1) * Math.min(1, r / (S * 2));
+        const w = (dist - sw.t * 420) / (S * 3.2), e = Math.exp(-w * w) * Math.exp(-sw.t * 1.1) * Math.min(1, r / (S * 2)) * sw.k;
         if (e > 0.003) { tx += ex / r * e * S * 2.2; ty += ey / r * e * S * 2.2; if (e * 0.45 > hb[i]) hb[i] = e * 0.45; }
       }
       const x = px[i], y = py[i];

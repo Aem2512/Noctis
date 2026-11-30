@@ -1,5 +1,8 @@
 # Noctis changes
 
+## 1.2.7
+- Live wallpaper: the tap ring now starts the moment you touch, with no delay. Swipes fade it out; the second tap of a double tap adds none.
+
 ## 1.2.6
 - Live wallpaper: the single-tap wave now rings out in a circle from where you tap, like a drop in water.
 
