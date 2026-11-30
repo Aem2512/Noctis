@@ -1,5 +1,8 @@
 # Noctis changes
 
+## 1.2.8
+- Live wallpaper works with Ambient: when a notification wakes the screen (with Ambient's Blurred Background on), one slow, bright ring spreads out from the app icon to gently catch your eye.
+
 ## 1.2.7
 - Live wallpaper: the tap ring now starts the moment you touch, with no delay. Swipes fade it out; the second tap of a double tap adds none.
 

@@ -42,6 +42,7 @@ public class NoctisWallpaper extends WallpaperService {
         private SensorManager sm;
         private boolean visible = false, haveLin = false;
         private long lastPush = 0;
+        private int sw = 0, sh = 0;   // surface size, for commands sent in screen pixels
         private final float[] acc = {0f, 0f, 9.81f}, lin = new float[3], gyr = new float[3], grav = {0f, 0f, 9.81f};
 
         @Override
@@ -62,6 +63,7 @@ public class NoctisWallpaper extends WallpaperService {
         public void onSurfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             super.onSurfaceChanged(holder, format, w, h);
             if (w <= 0 || h <= 0) return;
+            sw = w; sh = h;
             Surface surf = holder.getSurface();
             float rate = systemRate();
             int dpi = getResources().getDisplayMetrics().densityDpi;
@@ -124,6 +126,16 @@ public class NoctisWallpaper extends WallpaperService {
                 web.evaluateJavascript("window.__pause&&window.__pause()", null);
                 web.onPause();
             }
+        }
+
+        /** Other apps can ask for a wave: Ambient sends "ambient.wave" at its icon when a notification wakes the screen. */
+        @Override
+        public android.os.Bundle onCommand(String action, int x, int y, int z, android.os.Bundle extras, boolean resultRequested) {
+            if ("ambient.wave".equals(action) && web != null && sw > 0 && sh > 0) {
+                web.evaluateJavascript(String.format(java.util.Locale.US,
+                        "window.__wave&&__wave(%.4f,%.4f)", x / (float) sw, y / (float) sh), null);
+            }
+            return null;
         }
 
         @Override
