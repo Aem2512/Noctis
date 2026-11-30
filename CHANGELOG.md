@@ -1,5 +1,8 @@
 # Noctis changes
 
+## 1.2.9
+- The notification wave also works with Ambient 0.9's new lock-screen layer (Ambient now asks for it by broadcast). Only one ring even if both signals arrive.
+
 ## 1.2.8
 - Live wallpaper works with Ambient: when a notification wakes the screen (with Ambient's Blurred Background on), one slow, bright ring spreads out from the app icon to gently catch your eye.
 

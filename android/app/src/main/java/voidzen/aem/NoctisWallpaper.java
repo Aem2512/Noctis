@@ -43,12 +43,23 @@ public class NoctisWallpaper extends WallpaperService {
         private boolean visible = false, haveLin = false;
         private long lastPush = 0;
         private int sw = 0, sh = 0;   // surface size, for commands sent in screen pixels
+        // Ambient (shown as a layer over the lock screen) asks for a wave by broadcast: x, y are 0..1
+        private final android.content.BroadcastReceiver waveRx = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, android.content.Intent i) {
+                if (web == null) return;
+                float x = i.getFloatExtra("x", 0.5f), y = i.getFloatExtra("y", 0.5f);
+                web.evaluateJavascript(String.format(java.util.Locale.US, "window.__wave&&__wave(%.4f,%.4f)", x, y), null);
+            }
+        };
         private final float[] acc = {0f, 0f, 9.81f}, lin = new float[3], gyr = new float[3], grav = {0f, 0f, 9.81f};
 
         @Override
         public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
             setTouchEventsEnabled(true);
+            android.content.IntentFilter f = new android.content.IntentFilter("voidzen.aem.WAVE");
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(waveRx, f, Context.RECEIVER_EXPORTED);
+            else registerReceiver(waveRx, f);
         }
 
         private float systemRate() {
@@ -145,6 +156,7 @@ public class NoctisWallpaper extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            try { unregisterReceiver(waveRx); } catch (Throwable ignored) { }
             stopSensors();
             try { if (pr != null) pr.dismiss(); } catch (Throwable ignored) { }
             try { if (web != null) web.destroy(); } catch (Throwable ignored) { }

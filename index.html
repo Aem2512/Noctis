@@ -1216,7 +1216,8 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;backgrou
   window.__pause = pause;
   window.__resume = resume;
   // a notification (Ambient): one slow, bright ring from (nx, ny), a fraction of the screen
-  window.__wave = function (nx, ny) { ring(nx * W, ny * H, 0.32, 300, S * 2.6, 0.6, 1e9, 1.2); };
+  let lastWave = 0;   // the command and the broadcast can both arrive: one ring
+  window.__wave = function (nx, ny) { const n = performance.now(); if (n - lastWave < 800) return; lastWave = n; ring(nx * W, ny * H, 0.32, 300, S * 2.6, 0.6, 1e9, 1.2); };
   document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); else resume(); });
   window.addEventListener('pagehide', save);
 
